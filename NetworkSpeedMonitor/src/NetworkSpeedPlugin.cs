@@ -35,7 +35,7 @@ public sealed class NetworkSpeedPlugin : INotchPlugin, IDisposable
 
     public string Version => PluginVersion;
 
-    public string Author => "NPS Community";
+    public string Author => "sunshinekj88";
 
     public void Initialize(IPluginHost host)
     {

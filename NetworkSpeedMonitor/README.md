@@ -26,6 +26,7 @@
 | 组件 Id | `com.nps.networkspeed.widget` |
 | 显示名 | 实时网速 |
 | 版本 | 1.3.0 |
+| 作者 | sunshinekj88 |
 | 宿主 | NotchPeninsula v2.3.6（插件 API 2.3.6） |
 | 目标框架 | `net10.0-windows10.0.19041.0` |
 | 发布文件 | `NetworkSpeedMonitor.dll`、`plugin.json` |
@@ -216,8 +217,9 @@ Tests: 14 passed, 0 failed
 
 ## 真实宿主验证（NotchPeninsula v2.3.6）
 
-插件已安装到本机 `D:\下载\plugins\NetworkSpeedMonitor`。v1.3.0 在 2026-12-30 17:56 重启宿主并完成以下真实验证：
+插件当前安装到 `E:\Program Files\NotchPeninsula\plugins\NetworkSpeedMonitor`（宿主目录迁移前曾位于 `D:\下载\plugins\NetworkSpeedMonitor`）。v1.3.0 在 2026-12-30 17:56 重启宿主并完成以下真实验证：
 
+- **作者元数据**：`INotchPlugin.Author`、`AssemblyCompany` 与工程 `Company` 均设为 `sunshinekj88`；在真实宿主「我的插件」页面重载后显示 `实时网速 / 运行中 · v1.3.0 · sunshinekj88`，截图见 [plugin-list.png](artifacts/plugin-list.png)。
 - **加载与不再写注册表**：部署前删除旧版留下的 `HKCU\SOFTWARE\NotchPeninsula\Plugin.com.nps.networkspeed.widgetWidth`；宿主重启后日志记录 `已加载 com.nps.networkspeed v1.3.0 (实时网速)`、`加载耗时 156ms`，并显示 `[插件测宽] ... 提交 0 → 160`、`[插件行] ... 放行 w=160`。之后多次交互和外部配置修改，该注册表值始终为 **不存在**；宽度只写入 `config.json`。
 - **设置中心自绘滑块页**：打开「插件设置中心」后，顶部显示 `已加载 4 个插件 · 4 个已注入设置`，左侧出现带 `自绘` 徽标的 `实时网速设置`。选中后页面显示 `v1.3.0 · 自绘界面 + 声明式`，内含标题 `收起态总宽度`、当前值 `160 px`、`96 px`–`400 px` 范围和可拖动滑块；截图见 [settings-hub.png](artifacts/settings-hub.png)。
 - **设置中心滑块拖动**：从 160px 的旋钮位置拖到右侧约 `237 px`，界面实时更新为 `237 px`，`config.json` 同步变为 `{"widgetWidth": 237}`，注册表值仍不存在，宿主日志连续记录宽度重测（最终 `提交 ... → 237`）。拖回并直接编辑 `config.json` 恢复 `160` 后，日志记录 `提交 161 → 160` 且界面显示 `160 px`，全程未重启宿主。
@@ -225,7 +227,7 @@ Tests: 14 passed, 0 failed
 - **面板内滑块与返回**：在配置子页点击滑块轨道：宽度从 `160 → 190`（日志 `提交 160 → 190`），`config.json` 同步为 190；再次点击轨道变回 `159`（日志 `提交 190 → 159`），注册表仍不存在；随后通过 `config.json` 恢复 `160` 并记录 `提交 159 → 160`。点击左上角返回按钮回到网卡列表（窗口高度恢复 436），最后点击 `×` 收起（窗口高度恢复 220），日志记录 `已收起插件详情页`。
 - **固定宽度、去箭头与热重载**：收起态保持 `160` 宽且末尾没有 `⌄`；每秒速率刷新期间不出现速度驱动的测宽记录；直接修改 `config.json` 后约 1 秒自动生效。截图见 [host-collapsed.png](artifacts/host-collapsed.png)。
 
-相关证据保存在 [host-runtime.log](artifacts/host-runtime.log)（v1.3.0 宿主 `app.log` 摘录）、[settings-hub.png](artifacts/settings-hub.png)、[host-config-page.png](artifacts/host-config-page.png)、[host-expanded.png](artifacts/host-expanded.png) 与 [host-collapsed.png](artifacts/host-collapsed.png)。真实宿主当前保持运行，设置窗口与扩展面板均已关闭，收起态宽 160px，注册表宽度值不存在。
+相关证据保存在 [host-runtime.log](artifacts/host-runtime.log)（v1.3.0 宿主 `app.log` 摘录）、[settings-hub.png](artifacts/settings-hub.png)、[host-config-page.png](artifacts/host-config-page.png)、[host-expanded.png](artifacts/host-expanded.png)、[host-collapsed.png](artifacts/host-collapsed.png) 与 [plugin-list.png](artifacts/plugin-list.png)。真实宿主当前保持运行，插件列表已重载并显示作者 `sunshinekj88`，设置窗口与扩展面板均已关闭，收起态宽 160px，注册表宽度值不存在。
 
 说明：本机网络环境会随 WLAN / TAP / 虚拟网卡启停变化（当前验证环境为 4 个可用适配器：`以太网 2`、`awdl0`、`nekodrop`、`vEthernet (Default Switch)`）；超过 5 个网卡的滚动布局与鼠标悬停高亮仍由单元测试和离屏预览覆盖，本机当前没有足够的可用网卡在宿主中现场滚动验证。
 

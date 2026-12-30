@@ -614,6 +614,7 @@ internal static class Program
             var plugin = new NetworkSpeedPlugin(config);
             AssertEqual(NetworkSpeedInfo.PluginId, plugin.Id);
             AssertEqual("1.3.0", plugin.Version);
+            AssertEqual("sunshinekj88", plugin.Author);
             AssertTrue(!string.IsNullOrWhiteSpace(plugin.DisplayName));
 
             var host = new PreviewHost();

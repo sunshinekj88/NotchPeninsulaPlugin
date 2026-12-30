@@ -4,7 +4,7 @@ using System.Runtime.Versioning;
 
 [assembly: AssemblyTitle("NetworkSpeedMonitor")]
 [assembly: AssemblyDescription("NotchPeninsula real-time network speed plugin")]
-[assembly: AssemblyCompany("NPS Community")]
+[assembly: AssemblyCompany("sunshinekj88")]
 [assembly: AssemblyProduct("实时网速")]
 [assembly: AssemblyVersion("1.3.0.0")]
 [assembly: AssemblyFileVersion("1.3.0.0")]
