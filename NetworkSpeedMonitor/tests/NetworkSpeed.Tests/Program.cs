@@ -399,7 +399,7 @@ internal static class Program
 
     private static void TestRenderPreviews()
     {
-        string output = Path.Combine(Directory.GetCurrentDirectory(), "artifacts");
+        string output = Path.Combine(FindProjectRoot(), "artifacts");
         PreviewRenderer.RenderAll(output);
         string[] expected =
         {
@@ -476,6 +476,18 @@ internal static class Program
 
         ((IDisposable)plugin).Dispose();
         AssertTrue(host.RefreshCallback == null, "Dispose must stop the scheduled refresh");
+    }
+
+    private static string FindProjectRoot()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory != null)
+        {
+            if (File.Exists(Path.Combine(directory.FullName, "NetworkSpeedMonitor.csproj")))
+                return directory.FullName;
+            directory = directory.Parent;
+        }
+        return Directory.GetCurrentDirectory();
     }
 
     private static void TestRealWindows()
