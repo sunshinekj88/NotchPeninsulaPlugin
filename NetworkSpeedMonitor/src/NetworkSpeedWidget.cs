@@ -19,16 +19,16 @@ internal sealed class NetworkSpeedWidget : IAutoWidthWidget
     private const float TextBaselineOffset = 4.4f;
 
     private readonly INetworkSnapshotSource _source;
-    private readonly IWidgetConfig _config;
+    private readonly IWidgetWidthSettings _config;
     private readonly IDetailPage _detailPage;
     private IPluginHost? _host;
 
-    public NetworkSpeedWidget(INetworkSnapshotSource source, IPluginHost host, IWidgetConfig config)
+    public NetworkSpeedWidget(INetworkSnapshotSource source, IPluginHost host, IWidgetWidthSettings config)
     {
         _source = source ?? throw new ArgumentNullException(nameof(source));
         _config = config ?? throw new ArgumentNullException(nameof(config));
         _host = host;
-        _detailPage = new NetworkSpeedDetailPage(source, CloseDetailPage);
+        _detailPage = new NetworkSpeedDetailPage(source, CloseDetailPage, config, NotifyWidthChanged);
     }
 
     public string Id => NetworkSpeedInfo.WidgetId;
@@ -169,5 +169,10 @@ internal sealed class NetworkSpeedWidget : IAutoWidthWidget
     private void CloseDetailPage()
     {
         try { _host?.CloseDetailPage(); } catch { }
+    }
+
+    private void NotifyWidthChanged()
+    {
+        try { _host?.InvalidateWidgetLayout(); } catch { }
     }
 }

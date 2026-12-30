@@ -18,6 +18,7 @@ internal sealed class PreviewHost : IPluginHost
     public Action? RefreshCallback { get; private set; }
     public int LayoutInvalidations { get; private set; }
     public ISettingsPage? RegisteredSettingsPage { get; private set; }
+    public int SettingsReadCount { get; private set; }
     public int SettingsWriteCount { get; private set; }
 
     private readonly Dictionary<string, string> _settings = new(StringComparer.Ordinal);
@@ -35,7 +36,10 @@ internal sealed class PreviewHost : IPluginHost
     public RenderTheme CurrentTheme => PreviewRenderer.DarkTheme;
     public void PostReminder(ReminderData reminder) { }
     public string GetSetting(string key, string fallback)
-        => _settings.TryGetValue(key, out string? value) ? value : fallback;
+    {
+        SettingsReadCount++;
+        return _settings.TryGetValue(key, out string? value) ? value : fallback;
+    }
 
     public void SetSetting(string key, string value)
     {

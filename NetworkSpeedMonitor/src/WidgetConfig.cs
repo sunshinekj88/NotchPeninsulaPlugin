@@ -8,6 +8,12 @@ internal interface IWidgetConfig
     float WidgetWidth { get; }
 }
 
+internal interface IWidgetWidthSettings : IWidgetConfig
+{
+    /// <summary>Applies a normalized width. Returns true only when it changed.</summary>
+    bool SetWidth(float requestedWidth);
+}
+
 /// <summary>
 /// Immutable widget width value. The width is the final slot width on the island,
 /// including arrow icons, gaps and both fixed-width speed text columns.
@@ -42,18 +48,6 @@ internal sealed class WidgetConfig : IWidgetConfig
         => "{\n  \"" + WidthPropertyName + "\": "
            + NormalizeWidth(widgetWidth).ToString("0", CultureInfo.InvariantCulture) + "\n}\n";
 
-    /// <summary>Parses the registry / settings-hub scalar string ("160").</summary>
-    public static bool TryParseScalar(string? raw, out float widgetWidth)
-    {
-        widgetWidth = DefaultWidgetWidth;
-        if (string.IsNullOrWhiteSpace(raw)) return false;
-        if (!float.TryParse(raw.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out float parsed))
-            return false;
-        if (!float.IsFinite(parsed)) return false;
-        widgetWidth = NormalizeWidth(parsed);
-        return true;
-    }
-
     /// <summary>Parses {"widgetWidth": number}. Comments and trailing commas are tolerated.</summary>
     public static bool TryParse(string? json, out float widgetWidth)
     {
@@ -82,14 +76,25 @@ internal sealed class WidgetConfig : IWidgetConfig
     }
 }
 
-internal sealed class FixedWidgetConfig : IWidgetConfig
+/// <summary>In-memory variant used by tests and previews; never touches the file system.</summary>
+internal sealed class InMemoryWidgetConfig : IWidgetWidthSettings
 {
-    public FixedWidgetConfig(float widgetWidth)
+    private float _width;
+
+    public InMemoryWidgetConfig(float widgetWidth)
     {
-        WidgetWidth = WidgetConfig.NormalizeWidth(widgetWidth);
+        _width = WidgetConfig.NormalizeWidth(widgetWidth);
     }
 
-    public float WidgetWidth { get; }
+    public float WidgetWidth => Volatile.Read(ref _width);
+
+    public bool SetWidth(float requestedWidth)
+    {
+        float width = WidgetConfig.NormalizeWidth(requestedWidth);
+        if (Math.Abs(WidgetWidth - width) < 0.001f) return false;
+        Volatile.Write(ref _width, width);
+        return true;
+    }
 }
 
 /// <summary>
@@ -97,7 +102,7 @@ internal sealed class FixedWidgetConfig : IWidgetConfig
 /// The file is auto-created with defaults and re-read on every 1-second refresh, so edits apply
 /// without restarting the host while rendering code never performs file I/O.
 /// </summary>
-internal sealed class WidgetConfigStore : IWidgetConfig
+internal sealed class WidgetConfigStore : IWidgetWidthSettings
 {
     public const string AppFolderName = "NotchPeninsula";
     public const string PluginFolderName = "NetworkSpeedMonitor";

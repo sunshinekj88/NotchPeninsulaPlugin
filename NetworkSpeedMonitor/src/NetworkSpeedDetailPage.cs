@@ -10,6 +10,8 @@ namespace NetworkSpeedMonitor;
 internal sealed class NetworkSpeedDetailPage : IDetailPage
 {
     private const string CloseAction = "close";
+    private const string ConfigAction = "config";
+    private const string BackAction = "back";
     private const float HeaderTitleSize = 14f;
     private const float HeaderTotalSize = 12f;
     private const float FooterSize = 10.5f;
@@ -21,19 +23,37 @@ internal sealed class NetworkSpeedDetailPage : IDetailPage
 
     private readonly INetworkSnapshotSource _source;
     private readonly Action _close;
+    private readonly IWidgetWidthSettings _config;
+    private readonly Action _widthChanged;
     private int _scrollRow;
     private int _hoverRow = -1;
     private volatile bool _hoverClose;
+    private volatile bool _hoverConfig;
+    private volatile bool _hoverBack;
+    private bool _showConfig;
+    private volatile bool _hoverSlider;
+    private volatile bool _draggingSlider;
 
-    public NetworkSpeedDetailPage(INetworkSnapshotSource source, Action close)
+    public NetworkSpeedDetailPage(
+        INetworkSnapshotSource source,
+        Action close,
+        IWidgetWidthSettings config,
+        Action widthChanged)
     {
         _source = source ?? throw new ArgumentNullException(nameof(source));
         _close = close ?? throw new ArgumentNullException(nameof(close));
+        _config = config ?? throw new ArgumentNullException(nameof(config));
+        _widthChanged = widthChanged ?? throw new ArgumentNullException(nameof(widthChanged));
     }
 
     public float MeasureWidth() => PanelLayout.Width;
 
-    public float MeasureHeight() => PanelLayout.DesiredHeight(_source.Current.Adapters.Length);
+    public float MeasureHeight() => CurrentLayoutHeight(_source.Current.Adapters.Length);
+
+    private float CurrentLayoutHeight(int adapterCount)
+        => Volatile.Read(ref _showConfig)
+            ? PanelLayout.ConfigHeight
+            : PanelLayout.DesiredHeight(adapterCount);
 
     public bool ResizeWithContent => true;
 
@@ -47,29 +67,69 @@ internal sealed class NetworkSpeedDetailPage : IDetailPage
 
     internal int HoverRow => Volatile.Read(ref _hoverRow);
 
+    internal bool ShowConfig => Volatile.Read(ref _showConfig);
+
     public WidgetHit HitTest(float x, float y, SKRect rect)
     {
         if (!TryToLayout(x, y, rect, out float lx, out float ly)) return WidgetHit.None;
-        return PanelLayout.CloseButtonRect().Contains(lx, ly)
-            ? new WidgetHit(CloseAction)
+        if (PanelLayout.CloseButtonRect().Contains(lx, ly))
+            return new WidgetHit(CloseAction);
+        if (Volatile.Read(ref _showConfig))
+            return PanelLayout.BackButtonRect().Contains(lx, ly)
+                ? new WidgetHit(BackAction)
+                : WidgetHit.None;
+        return PanelLayout.ConfigButtonRect().Contains(lx, ly)
+            ? new WidgetHit(ConfigAction)
             : WidgetHit.None;
     }
 
     public void OnAction(string? action, float x, float y)
     {
-        if (!string.Equals(action, CloseAction, StringComparison.Ordinal)) return;
-        try { _close(); } catch { }
+        if (string.Equals(action, CloseAction, StringComparison.Ordinal))
+        {
+            try { _close(); } catch { }
+            return;
+        }
+
+        if (string.Equals(action, ConfigAction, StringComparison.Ordinal))
+        {
+            Volatile.Write(ref _showConfig, true);
+            ResetPointerState();
+            return;
+        }
+
+        if (string.Equals(action, BackAction, StringComparison.Ordinal))
+        {
+            Volatile.Write(ref _showConfig, false);
+            ResetPointerState();
+        }
     }
 
     public void OnMouseMove(float x, float y)
     {
         NetworkSnapshot snapshot = _source.Current;
         int count = snapshot.Adapters.Length;
-        float panelHeight = PanelLayout.DesiredHeight(count);
+        _hoverClose = PanelLayout.CloseButtonRect().Contains(x, y);
+
+        if (Volatile.Read(ref _showConfig))
+        {
+            _hoverBack = PanelLayout.BackButtonRect().Contains(x, y);
+            _hoverConfig = false;
+            Volatile.Write(ref _hoverRow, -1);
+            _hoverSlider = WidthSliderView.HitRect(PanelLayout.ConfigCardRect()).Contains(x, y);
+            if (_draggingSlider) ApplySliderFromX(x);
+            return;
+        }
+
+        _hoverBack = false;
+        _hoverSlider = false;
+        _draggingSlider = false;
+
+        float panelHeight = CurrentLayoutHeight(count);
         int scroll = ClampScroll(Volatile.Read(ref _scrollRow), count, panelHeight);
         _scrollRow = scroll;
 
-        _hoverClose = PanelLayout.CloseButtonRect().Contains(x, y);
+        _hoverConfig = PanelLayout.ConfigButtonRect().Contains(x, y);
         int hover = -1;
         float listHeight = PanelLayout.VisibleListHeight(count, panelHeight);
         if (count > 0
@@ -89,22 +149,54 @@ internal sealed class NetworkSpeedDetailPage : IDetailPage
         Volatile.Write(ref _hoverRow, hover);
     }
 
+    public void OnMouseDown(float x, float y)
+    {
+        if (!Volatile.Read(ref _showConfig)) return;
+        if (!WidthSliderView.HitRect(PanelLayout.ConfigCardRect()).Contains(x, y)) return;
+        _draggingSlider = true;
+        _hoverSlider = true;
+        ApplySliderFromX(x);
+    }
+
+    public void OnMouseUp(float x, float y)
+    {
+        if (!_draggingSlider) return;
+        ApplySliderFromX(x);
+        _draggingSlider = false;
+    }
+
     public void OnMouseLeave()
     {
-        Volatile.Write(ref _hoverRow, -1);
-        _hoverClose = false;
+        ResetPointerState();
     }
 
     public void OnWheel(int delta, float x, float y)
     {
-        if (delta == 0) return;
+        if (delta == 0 || Volatile.Read(ref _showConfig)) return;
         NetworkSnapshot snapshot = _source.Current;
         int count = snapshot.Adapters.Length;
-        float panelHeight = PanelLayout.DesiredHeight(count);
+        float panelHeight = CurrentLayoutHeight(count);
         int maxScroll = PanelLayout.MaxScrollRow(count, panelHeight);
         int step = delta > 0 ? -1 : 1;
         int next = Math.Clamp(Volatile.Read(ref _scrollRow) + step, 0, maxScroll);
         Volatile.Write(ref _scrollRow, next);
+    }
+
+    private void ResetPointerState()
+    {
+        Volatile.Write(ref _hoverRow, -1);
+        _hoverClose = false;
+        _hoverConfig = false;
+        _hoverBack = false;
+        _hoverSlider = false;
+        _draggingSlider = false;
+    }
+
+    private void ApplySliderFromX(float x)
+    {
+        float width = WidthSliderView.WidthFromX(x, PanelLayout.ConfigCardRect());
+        if (!_config.SetWidth(width)) return;
+        try { _widthChanged(); } catch { }
     }
 
     public void Draw(SKCanvas canvas, SKRect rect, WidgetFrame frame)
@@ -112,15 +204,26 @@ internal sealed class NetworkSpeedDetailPage : IDetailPage
         if (frame.Alpha == 0 || rect.Width <= 0f || rect.Height <= 0f) return;
 
         NetworkSnapshot snapshot = _source.Current;
+        bool showConfig = Volatile.Read(ref _showConfig);
         float layoutWidth = PanelLayout.Width;
-        float layoutHeight = PanelLayout.DesiredHeight(snapshot.Adapters.Length);
+        float layoutHeight = showConfig
+            ? PanelLayout.ConfigHeight
+            : PanelLayout.DesiredHeight(snapshot.Adapters.Length);
         float scale = Math.Min(1f, Math.Min(rect.Width / layoutWidth, rect.Height / layoutHeight));
         if (!(scale > 0f)) return;
 
-        int scroll = ClampScroll(Volatile.Read(ref _scrollRow), snapshot.Adapters.Length, layoutHeight);
-        if (scroll != Volatile.Read(ref _scrollRow)) Volatile.Write(ref _scrollRow, scroll);
-        int hoverRow = Volatile.Read(ref _hoverRow);
+        int scroll = 0;
+        if (!showConfig)
+        {
+            scroll = ClampScroll(Volatile.Read(ref _scrollRow), snapshot.Adapters.Length, layoutHeight);
+            if (scroll != Volatile.Read(ref _scrollRow)) Volatile.Write(ref _scrollRow, scroll);
+        }
+        int hoverRow = showConfig ? -1 : Volatile.Read(ref _hoverRow);
         bool hoverClose = _hoverClose;
+        bool hoverConfig = _hoverConfig;
+        bool hoverBack = _hoverBack;
+        bool hoverSlider = _hoverSlider;
+        bool draggingSlider = _draggingSlider;
 
         canvas.Save();
         try
@@ -128,7 +231,10 @@ internal sealed class NetworkSpeedDetailPage : IDetailPage
             canvas.Translate(rect.MidX, rect.MidY);
             canvas.Scale(scale);
             canvas.Translate(-layoutWidth * 0.5f, -layoutHeight * 0.5f);
-            DrawPanel(canvas, layoutHeight, snapshot, scroll, hoverRow, hoverClose, frame);
+            if (showConfig)
+                DrawConfigPanel(canvas, hoverBack, hoverClose, hoverSlider, draggingSlider, frame);
+            else
+                DrawPanel(canvas, layoutHeight, snapshot, scroll, hoverRow, hoverClose, hoverConfig, frame);
         }
         finally
         {
@@ -139,7 +245,7 @@ internal sealed class NetworkSpeedDetailPage : IDetailPage
     private bool TryToLayout(float x, float y, SKRect rect, out float layoutX, out float layoutY)
     {
         float layoutWidth = PanelLayout.Width;
-        float layoutHeight = PanelLayout.DesiredHeight(_source.Current.Adapters.Length);
+        float layoutHeight = CurrentLayoutHeight(_source.Current.Adapters.Length);
         layoutX = layoutY = 0f;
         if (rect.Width <= 0f || rect.Height <= 0f) return false;
 
@@ -161,6 +267,7 @@ internal sealed class NetworkSpeedDetailPage : IDetailPage
         int scrollRow,
         int hoverRow,
         bool hoverClose,
+        bool hoverConfig,
         WidgetFrame frame)
     {
         ThemePalette palette = ThemePalette.Create(frame.Theme, frame.Alpha);
@@ -183,7 +290,7 @@ internal sealed class NetworkSpeedDetailPage : IDetailPage
             TextAlign = SKTextAlign.Left,
         };
 
-        DrawHeader(canvas, fill, text, palette, snapshot, hoverClose, frame);
+        DrawHeader(canvas, fill, text, palette, snapshot, hoverClose, hoverConfig, frame);
 
         if (count == 0)
         {
@@ -205,6 +312,7 @@ internal sealed class NetworkSpeedDetailPage : IDetailPage
         ThemePalette palette,
         NetworkSnapshot snapshot,
         bool hoverClose,
+        bool hoverConfig,
         WidgetFrame frame)
     {
         float centerY = PanelLayout.TopPad + PanelLayout.HeaderHeight * 0.5f;
@@ -232,9 +340,10 @@ internal sealed class NetworkSpeedDetailPage : IDetailPage
         const float arrowHeight = 7.5f;
         const float arrowGap = 3.5f;
         const float pairGap = 14f;
+        SKRect configRect = PanelLayout.ConfigButtonRect();
         SKRect closeRect = PanelLayout.CloseButtonRect();
         float totalWidth = arrowWidth + arrowGap + downWidth + pairGap + arrowWidth + arrowGap + upWidth;
-        float x = closeRect.Left - 10f - totalWidth;
+        float x = configRect.Left - 10f - totalWidth;
         float totalBaseline = centerY + 4.3f;
 
         GraphicsHelpers.DrawArrow(canvas, fill, x + arrowWidth * 0.5f, centerY,
@@ -250,6 +359,15 @@ internal sealed class NetworkSpeedDetailPage : IDetailPage
         x += arrowWidth + arrowGap;
         text.Color = palette.Primary;
         PluginTone.DrawText(canvas, frame.Theme, up, x, totalBaseline, text);
+
+        // Settings button: opens the built-in width configuration sub-page.
+        if (hoverConfig)
+        {
+            fill.Style = SKPaintStyle.Fill;
+            fill.Color = palette.CardFillHover;
+            canvas.DrawRoundRect(configRect, 8f, 8f, fill);
+        }
+        DrawConfigIcon(canvas, palette, configRect, hoverConfig);
 
         // Close button: a clear, visible exit so the panel can be dismissed without
         // relying on right-click or on the auto-collapse timer.
@@ -279,6 +397,127 @@ internal sealed class NetworkSpeedDetailPage : IDetailPage
         float cy = rect.MidY;
         canvas.DrawLine(cx - radius, cy - radius, cx + radius, cy + radius, line);
         canvas.DrawLine(cx + radius, cy - radius, cx - radius, cy + radius, line);
+    }
+
+    private static void DrawConfigIcon(SKCanvas canvas, ThemePalette palette, SKRect rect, bool hover)
+    {
+        using var line = new SKPaint
+        {
+            IsAntialias = true,
+            Style = SKPaintStyle.Stroke,
+            StrokeWidth = 1.45f,
+            StrokeCap = SKStrokeCap.Round,
+            Color = PluginTone.ColorFor(canvas, rect, hover ? palette.Primary : palette.Secondary, sub: !hover),
+        };
+        using var knob = new SKPaint
+        {
+            IsAntialias = true,
+            Style = SKPaintStyle.Fill,
+            Color = line.Color,
+        };
+        float cx = rect.MidX;
+        float cy = rect.MidY;
+        float[] ys = { cy - 4.8f, cy, cy + 4.8f };
+        float[] knobs = { cx - 2.4f, cx + 2.6f, cx - 0.6f };
+        for (int i = 0; i < ys.Length; i++)
+        {
+            canvas.DrawLine(cx - 6f, ys[i], cx + 6f, ys[i], line);
+            canvas.DrawCircle(knobs[i], ys[i], 1.9f, knob);
+        }
+    }
+
+    private static void DrawBackIcon(SKCanvas canvas, ThemePalette palette, SKRect rect, bool hover)
+    {
+        using var line = new SKPaint
+        {
+            IsAntialias = true,
+            Style = SKPaintStyle.Stroke,
+            StrokeWidth = 1.7f,
+            StrokeCap = SKStrokeCap.Round,
+            StrokeJoin = SKStrokeJoin.Round,
+            Color = PluginTone.ColorFor(canvas, rect, hover ? palette.Primary : palette.Secondary, sub: !hover),
+        };
+        float cx = rect.MidX;
+        float cy = rect.MidY;
+        canvas.DrawLine(cx + 2.2f, cy - 5f, cx - 2.8f, cy, line);
+        canvas.DrawLine(cx - 2.8f, cy, cx + 2.2f, cy + 5f, line);
+    }
+
+    private static void DrawConfigHeader(
+        SKCanvas canvas,
+        SKPaint fill,
+        SKPaint text,
+        ThemePalette palette,
+        bool hoverBack,
+        bool hoverClose,
+        WidgetFrame frame)
+    {
+        float centerY = PanelLayout.TopPad + PanelLayout.HeaderHeight * 0.5f;
+        float baseline = centerY + 4.9f;
+
+        SKRect backRect = PanelLayout.BackButtonRect();
+        if (hoverBack)
+        {
+            fill.Style = SKPaintStyle.Fill;
+            fill.Color = palette.CardFillHover;
+            canvas.DrawRoundRect(backRect, 8f, 8f, fill);
+        }
+        DrawBackIcon(canvas, palette, backRect, hoverBack);
+
+        text.TextAlign = SKTextAlign.Left;
+        text.Typeface = WidgetKit.Typeface(TextWeight.SemiBold);
+        text.TextSize = HeaderTitleSize;
+        text.Color = palette.Primary;
+        PluginTone.DrawText(canvas, frame.Theme, "实时网速设置", backRect.Right + 8f, baseline, text);
+
+        SKRect closeRect = PanelLayout.CloseButtonRect();
+        if (hoverClose)
+        {
+            fill.Style = SKPaintStyle.Fill;
+            fill.Color = palette.CardFillHover;
+            canvas.DrawRoundRect(closeRect, 8f, 8f, fill);
+        }
+        DrawCloseCross(canvas, palette, closeRect, hoverClose, 4.4f);
+    }
+
+    private void DrawConfigPanel(
+        SKCanvas canvas,
+        bool hoverBack,
+        bool hoverClose,
+        bool hoverSlider,
+        bool draggingSlider,
+        WidgetFrame frame)
+    {
+        ThemePalette palette = ThemePalette.Create(frame.Theme, frame.Alpha);
+        using var fill = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Fill };
+        using var border = new SKPaint
+        {
+            IsAntialias = true,
+            Style = SKPaintStyle.Stroke,
+            StrokeWidth = 1f,
+        };
+        using var text = new SKPaint
+        {
+            IsAntialias = true,
+            Typeface = WidgetKit.Typeface(TextWeight.Normal),
+            TextSize = RowDescriptionSize,
+            TextAlign = SKTextAlign.Left,
+        };
+
+        DrawConfigHeader(canvas, fill, text, palette, hoverBack, hoverClose, frame);
+
+        SKRect card = PanelLayout.ConfigCardRect();
+        fill.Color = palette.CardFill;
+        canvas.DrawRoundRect(card, 10f, 10f, fill);
+        border.Color = palette.CardStroke;
+        canvas.DrawRoundRect(card, 10f, 10f, border);
+
+        RenderTheme sliderTheme = frame.Theme with
+        {
+            TextColor = frame.Theme.TextColor.WithAlpha(frame.Alpha),
+            SubTextColor = frame.Theme.SubTextColor.WithAlpha(frame.Alpha),
+        };
+        WidthSliderView.Draw(canvas, card, sliderTheme, _config.WidgetWidth, hoverSlider, draggingSlider);
     }
 
     private static void DrawEmptyState(

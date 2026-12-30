@@ -27,6 +27,9 @@ internal static class PanelLayout
     public const float RowTextToChartGap = 12f;
     public const float ChartInnerPad = 7f;
     public const float ScrollbarWidth = 3f;
+    public const float ConfigHeight = 216f;
+    public const float ConfigCardTop = ListTop + 8f;
+    public const float ConfigCardHeight = WidthSliderView.PreferredHeight;
 
     public static SKRect CloseButtonRect() => CloseButtonRect(Width);
 
@@ -39,6 +42,23 @@ internal static class PanelLayout
             panelWidth - CloseRightMargin,
             top + CloseSize);
     }
+
+    /// <summary>Settings button in the list header, immediately to the left of Close.</summary>
+    public static SKRect ConfigButtonRect()
+    {
+        SKRect close = CloseButtonRect();
+        return new SKRect(close.Left - 8f - CloseSize, close.Top, close.Left - 8f, close.Bottom);
+    }
+
+    /// <summary>Back button shown in the config sub-page header.</summary>
+    public static SKRect BackButtonRect()
+    {
+        float top = TopPad + (HeaderHeight - CloseSize) * 0.5f;
+        return new SKRect(RowSidePad, top, RowSidePad + CloseSize, top + CloseSize);
+    }
+
+    public static SKRect ConfigCardRect()
+        => new(RowSidePad, ConfigCardTop, RowSidePad + RowWidth, ConfigCardTop + ConfigCardHeight);
 
     public static float FooterTop(float panelHeight) => panelHeight - BottomPad - FooterHeight;
 

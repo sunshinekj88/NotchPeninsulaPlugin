@@ -28,10 +28,11 @@ internal static class Program
         Run("Monitor elapsed time and counter reset", TestMonitorElapsedAndReset);
         Run("Monitor adapter add/remove and reader failure", TestMonitorMembershipAndErrors);
         Run("Panel layout, hit testing and wheel", TestPanelLayoutAndInteractions);
+        Run("Width slider mapping and shared geometry", TestWidthSliderGeometry);
         Run("Widget config defaults, parsing and hot reload", TestWidgetConfig);
         Run("Widget fixed width and clipping invariants", TestFixedWidthWidget);
         Run("Widget layout and drawing smoke", TestWidgetSmoke);
-        Run("Plugin entry point, 1s timer tick, click-to-expand and close", TestPluginIntegration);
+        Run("Plugin entry, timer, settings slider, config page, expand and close", TestPluginIntegration);
 
         if (runReal) Run("Real Windows interface table and live 1s sample", TestRealWindows);
         if (render) Run("Render PNG previews", TestRenderPreviews);
@@ -331,13 +332,30 @@ internal static class Program
 
         var source = new TestSource { Current = PreviewRenderer.BuildOverflowSnapshot() };
         int closed = 0;
-        var page = new NetworkSpeedDetailPage(source, () => closed++);
+        var config = new InMemoryWidgetConfig(160f);
+        int widthChanges = 0;
+        var page = new NetworkSpeedDetailPage(source, () => closed++, config, () => widthChanges++);
         var rect = new SKRect(0f, 0f, PanelLayout.Width, PanelLayout.DesiredHeight(source.Current.Adapters.Length));
         SKRect close = PanelLayout.CloseButtonRect();
 
         WidgetHit closeHit = page.HitTest(close.MidX, close.MidY, rect);
         AssertTrue(closeHit.IsHit && closeHit.Action == "close", "close button hit");
+        WidgetHit configHit = page.HitTest(PanelLayout.ConfigButtonRect().MidX, PanelLayout.ConfigButtonRect().MidY, rect);
+        AssertTrue(configHit.IsHit && configHit.Action == "config", "settings button hit");
         AssertTrue(!page.HitTest(30f, PanelLayout.ListTop + 20f, rect).IsHit, "rows are not action buttons");
+
+        // Settings button switches to the built-in configuration sub-page; Back returns to the list.
+        page.OnAction("config", 0f, 0f);
+        AssertTrue(page.ShowConfig, "config action opens the config sub-page");
+        AssertClose(PanelLayout.ConfigHeight, page.MeasureHeight(), 0.001d);
+        var configRect = new SKRect(0f, 0f, PanelLayout.Width, PanelLayout.ConfigHeight);
+        WidgetHit backHit = page.HitTest(PanelLayout.BackButtonRect().MidX, PanelLayout.BackButtonRect().MidY, configRect);
+        AssertTrue(backHit.IsHit && backHit.Action == "back", "back button hit");
+        AssertEqual(0, widthChanges, "opening config does not change the width");
+        page.OnAction("back", 0f, 0f);
+        AssertTrue(!page.ShowConfig, "back action returns to the adapter list");
+        AssertClose(PanelLayout.DesiredHeight(source.Current.Adapters.Length), page.MeasureHeight(), 0.001d);
+
         page.OnAction("close", close.MidX, close.MidY);
         AssertEqual(1, closed);
         page.OnAction("unknown", 0f, 0f);
@@ -399,15 +417,6 @@ internal static class Program
         AssertEqual(160f, WidgetConfig.NormalizeWidth(float.PositiveInfinity));
         AssertEqual(96f, WidgetConfig.NormalizeWidth(-20f));
         AssertEqual(400f, WidgetConfig.NormalizeWidth(9999f));
-        AssertTrue(WidgetConfig.TryParseScalar("180", out width));
-        AssertEqual(180f, width);
-        AssertTrue(WidgetConfig.TryParseScalar(" 210.4 ", out width));
-        AssertEqual(210f, width, "scalar setting is rounded and clamped");
-        AssertTrue(WidgetConfig.TryParseScalar("9999", out width));
-        AssertEqual(400f, width, "scalar upper clamp");
-        AssertTrue(!WidgetConfig.TryParseScalar("wide", out _));
-        AssertTrue(!WidgetConfig.TryParseScalar("", out _));
-
         string tempDirectory = Path.Combine(Path.GetTempPath(), "NetworkSpeedMonitor.Tests", Guid.NewGuid().ToString("N"));
         string configPath = Path.Combine(tempDirectory, "config.json");
         try
@@ -453,11 +462,37 @@ internal static class Program
         }
     }
 
+    private static void TestWidthSliderGeometry()
+    {
+        // Logical bounds of the slider view inside the 420px panel card (396 x 148).
+        var bounds = new SKRect(12f, 60f, 408f, 60f + WidthSliderView.PreferredHeight);
+        SKRect track = WidthSliderView.TrackRect(bounds);
+        AssertClose(bounds.Left + WidthSliderView.SidePadding, track.Left, 0.001d);
+        AssertClose(bounds.Right - WidthSliderView.SidePadding, track.Right, 0.001d);
+        AssertClose(WidthSliderView.TrackHeight, track.Height, 0.001d);
+
+        AssertClose(WidgetConfig.MinWidgetWidth, WidthSliderView.WidthFromX(track.Left - 50f, bounds), 0.001d,
+            "dragging past the left end clamps to the minimum");
+        AssertClose(WidgetConfig.MaxWidgetWidth, WidthSliderView.WidthFromX(track.Right + 50f, bounds), 0.001d,
+            "dragging past the right end clamps to the maximum");
+        AssertClose(248d, WidthSliderView.WidthFromX(track.MidX, bounds), 0.001d, "midpoint of 96..400");
+        AssertClose(160d, WidthSliderView.WidthFromX(WidthSliderView.XForWidth(160f, bounds), bounds), 0.6d,
+            "inverse mapping round-trips within one pixel step");
+        AssertClose(400d, WidthSliderView.WidthFromX(WidthSliderView.XForWidth(400f, bounds), bounds), 0.6d);
+        AssertClose(96d, WidthSliderView.WidthFromX(WidthSliderView.XForWidth(96f, bounds), bounds), 0.6d);
+
+        SKRect hit = WidthSliderView.HitRect(bounds);
+        AssertTrue(hit.Contains(track.Left + 10f, track.MidY), "track is inside the hit area");
+        AssertTrue(hit.Contains(track.MidX, track.Top - 10f), "knob vertical slack is grabbable");
+        AssertTrue(!hit.Contains(track.MidX, bounds.Top + 5f), "header text is outside the slider hit area");
+        AssertTrue(WidthSliderView.PreferredHeight >= 140f);
+    }
+
     private static void TestFixedWidthWidget()
     {
         var source = new TestSource { Current = PreviewRenderer.BuildDemoSnapshot() };
         var host = new PreviewHost();
-        var widget = new NetworkSpeedWidget(source, host, new FixedWidgetConfig(160f));
+        var widget = new NetworkSpeedWidget(source, host, new InMemoryWidgetConfig(160f));
         AssertTrue(!widget.WidthVaries, "fixed-width widget must not opt into varying-width re-layout");
 
         float WidthFor(NetworkSnapshot snapshot)
@@ -470,11 +505,11 @@ internal static class Program
         AssertClose(160d, WidthFor(NetworkSnapshot.Empty), 0.001d, "empty data keeps width");
         AssertClose(160d, WidthFor(PreviewRenderer.BuildExtremeSnapshot()), 0.001d, "extreme speeds keep width");
 
-        var wide = new NetworkSpeedWidget(source, host, new FixedWidgetConfig(240f));
+        var wide = new NetworkSpeedWidget(source, host, new InMemoryWidgetConfig(240f));
         AssertClose(240d, WidgetKit.Measure(wide.Layout(34f), WidgetKit.AutoPadX), 0.001d);
-        var narrow = new NetworkSpeedWidget(source, host, new FixedWidgetConfig(20f));
+        var narrow = new NetworkSpeedWidget(source, host, new InMemoryWidgetConfig(20f));
         AssertClose(96d, WidgetKit.Measure(narrow.Layout(34f), WidgetKit.AutoPadX), 0.001d, "minimum width");
-        var huge = new NetworkSpeedWidget(source, host, new FixedWidgetConfig(9999f));
+        var huge = new NetworkSpeedWidget(source, host, new InMemoryWidgetConfig(9999f));
         AssertClose(400d, WidgetKit.Measure(huge.Layout(34f), WidgetKit.AutoPadX), 0.001d, "maximum width");
 
         // Geometry used by Draw: 158px of content area for the default 160px slot.
@@ -501,7 +536,7 @@ internal static class Program
         }
 
         // Same fixed slot with a narrow configured width: the widget must still never overdraw.
-        var smallWidget = new NetworkSpeedWidget(source, host, new FixedWidgetConfig(96f));
+        var smallWidget = new NetworkSpeedWidget(source, host, new InMemoryWidgetConfig(96f));
         canvas.Clear(background);
         var smallRect = new SKRect(10f, 5f, 106f, 39f);
         smallWidget.Draw(canvas, smallRect, new WidgetFrame(PreviewRenderer.DarkTheme, 255, 0f, null, false));
@@ -518,7 +553,7 @@ internal static class Program
     private static void TestWidgetSmoke()
     {
         var source = new TestSource { Current = PreviewRenderer.BuildDemoSnapshot() };
-        var widget = new NetworkSpeedWidget(source, new PreviewHost(), new FixedWidgetConfig(160f));
+        var widget = new NetworkSpeedWidget(source, new PreviewHost(), new InMemoryWidgetConfig(160f));
         AssertEqual(NetworkSpeedInfo.WidgetId, widget.Id);
         AssertTrue(widget.DetailPage != null);
         AssertTrue(!widget.WidthVaries);
@@ -549,6 +584,7 @@ internal static class Program
         {
             "panel-dark.png", "panel-light.png", "widget-dark.png", "widget-light.png",
             "widget-clipped-dark.png",
+            "config-page-dark.png", "config-page-light.png",
             "panel-overflow-dark.png", "panel-overflow-light.png",
         };
         foreach (string name in expected)
@@ -577,25 +613,22 @@ internal static class Program
             var config = new WidgetConfigStore(configPath);
             var plugin = new NetworkSpeedPlugin(config);
             AssertEqual(NetworkSpeedInfo.PluginId, plugin.Id);
-            AssertEqual("1.2.0", plugin.Version);
+            AssertEqual("1.3.0", plugin.Version);
             AssertTrue(!string.IsNullOrWhiteSpace(plugin.DisplayName));
 
             var host = new PreviewHost();
             plugin.Initialize(host);
             AssertTrue(File.Exists(configPath), "Initialize creates the default config file");
 
-            // The settings hub discovers our injected declarative page and its width control.
+            // The settings hub discovers our self-drawn page (no declarative controls, no registry).
             AssertTrue(host.RegisteredSettingsPage != null, "Initialize must register an ISettingsPage");
             AssertEqual("实时网速设置", host.RegisteredSettingsPage!.Title);
-            AssertEqual(1, host.RegisteredSettingsPage.Controls.Count, "page should expose the width control");
-            var widthControl = host.RegisteredSettingsPage.Controls[0] as NumberSetting;
-            AssertTrue(widthControl != null, "width control must be a NumberSetting");
-            AssertEqual("widgetWidth", widthControl!.Key);
-            AssertEqual(96f, widthControl.Min);
-            AssertEqual(400f, widthControl.Max);
-            AssertEqual(1f, widthControl.Step);
-            AssertEqual(160f, widthControl.Default);
-            AssertEqual("160", host.GetSetting("widgetWidth", ""), "default width mirrored to host settings");
+            AssertEqual(0, host.RegisteredSettingsPage.Controls.Count, "page is self-drawn, not declarative");
+            var customPage = host.RegisteredSettingsPage as ICustomSettingsPage;
+            AssertTrue(customPage != null, "page must implement ICustomSettingsPage for the slider");
+            AssertTrue(customPage!.MeasureHeight() >= 140f);
+            AssertEqual(0, host.SettingsReadCount, "plugin must not read host settings / registry");
+            AssertEqual(0, host.SettingsWriteCount, "plugin must not write host settings / registry");
 
             AssertTrue(host.Widget != null, "Initialize must register a widget");
             AssertTrue(host.Widget is IAutoWidthWidget, "collapsed widget uses AutoWidth");
@@ -612,31 +645,36 @@ internal static class Program
             AssertEqual(0, host.LayoutInvalidations, "speed refresh must not request a width re-measure");
             AssertClose(160d, WidgetWidth(), 0.001d);
 
-            // Settings hub path: registry setting -> plugin SettingsChanged -> config.json + widget.
-            host.SetSetting("widgetWidth", "210");
-            AssertEqual(1, host.LayoutInvalidations, "settings-hub edit invalidates layout once");
-            AssertClose(210d, WidgetWidth(), 0.001d, "settings-hub width");
+            // Self-drawn settings page slider: drag to x for 210px -> config.json + widget, no registry.
+            var pageRect = new SKRect(0f, 0f, 720f, customPage.MeasureHeight());
+            using (var sliderBitmap = new SKBitmap((int)pageRect.Width, (int)pageRect.Height,
+                       SKColorType.Rgba8888, SKAlphaType.Premul))
+            using (var sliderCanvas = new SKCanvas(sliderBitmap))
+            {
+                customPage.Draw(sliderCanvas, pageRect, PreviewRenderer.DarkTheme);
+            }
+            float sliderY = WidthSliderView.TrackRect(pageRect).MidY;
+            float sliderStart = WidthSliderView.XForWidth(config.WidgetWidth, pageRect);
+            float sliderEnd = WidthSliderView.XForWidth(210f, pageRect);
+            customPage.OnMouseDown(sliderStart, sliderY);
+            customPage.OnMouseMove(sliderEnd, sliderY);
+            customPage.OnMouseUp(sliderEnd, sliderY);
+            AssertEqual(1, host.LayoutInvalidations, "settings-page slider invalidates layout once");
+            AssertClose(210d, WidgetWidth(), 0.001d, "settings-page slider width");
             AssertTrue(File.ReadAllText(configPath).Contains("210", StringComparison.Ordinal),
-                "settings-hub edit is written back to config.json");
+                "slider writes the new width to config.json");
             host.FireRefresh();
             AssertEqual(1, host.LayoutInvalidations, "unchanged config must not invalidate again");
+            AssertEqual(0, host.SettingsReadCount, "slider never reads registry settings");
+            AssertEqual(0, host.SettingsWriteCount, "slider never writes registry settings");
 
-            // Hand-edited config.json path: file -> plugin refresh -> registry + widget.
+            // Hand-edited config.json path: file -> plugin refresh -> widget.
             File.WriteAllText(configPath, "{ \"widgetWidth\": 230 }");
             host.FireRefresh();
             AssertEqual(2, host.LayoutInvalidations, "JSON edit invalidates layout once");
             AssertClose(230d, WidgetWidth(), 0.001d, "new configured width");
-            AssertEqual("230", host.GetSetting("widgetWidth", ""), "JSON edit mirrored to host settings");
             host.FireRefresh();
             AssertEqual(2, host.LayoutInvalidations, "second refresh without edits does not invalidate");
-
-            // Reset to the default through the same setting used by the settings hub.
-            host.SetSetting("widgetWidth", "160");
-            AssertEqual(3, host.LayoutInvalidations, "settings-hub reset invalidates layout once");
-            AssertClose(160d, WidgetWidth(), 0.001d);
-            AssertTrue(File.ReadAllText(configPath).Contains("160", StringComparison.Ordinal));
-            host.FireRefresh();
-            AssertEqual(3, host.LayoutInvalidations);
 
             // Clicking the collapsed row opens the list through the host's toggle entry point.
             WidgetHit openHit = host.Widget.HitTest(10f, 10f, new SKRect(0f, 0f, 160f, 34f));
@@ -646,22 +684,53 @@ internal static class Program
             AssertTrue(host.ActiveDetailPage != null);
             AssertTrue(ReferenceEquals(host.ActiveDetailPage, host.Widget.DetailPage), "detail page instance is cached");
 
-            // The expanded list draws with the real adapter snapshot and closes from its × button.
+            // The expanded list can switch to the built-in config sub-page via its settings button.
             IDetailPage detail = host.ActiveDetailPage!;
             float detailWidth = detail.MeasureWidth();
-            float detailHeight = detail.MeasureHeight();
+            float listHeight = detail.MeasureHeight();
             AssertTrue(detailWidth >= 180f && detailWidth <= 1000f);
-            AssertTrue(detailHeight >= 48f && detailHeight <= 480f);
-            var detailRect = new SKRect(0f, 0f, detailWidth, detailHeight);
-            using (var bitmap = new SKBitmap((int)detailWidth, (int)detailHeight, SKColorType.Rgba8888, SKAlphaType.Premul))
+            AssertTrue(listHeight >= 48f && listHeight <= 480f);
+            var listRect = new SKRect(0f, 0f, detailWidth, listHeight);
+            using (var bitmap = new SKBitmap((int)detailWidth, (int)listHeight, SKColorType.Rgba8888, SKAlphaType.Premul))
             using (var canvas = new SKCanvas(bitmap))
             {
-                detail.Draw(canvas, detailRect, new WidgetFrame(PreviewRenderer.DarkTheme, 255, 0f, null, true));
-                WidgetHit closeHit = detail.HitTest(PanelLayout.CloseButtonRect().MidX,
-                    PanelLayout.CloseButtonRect().MidY, detailRect);
-                AssertTrue(closeHit.IsHit && closeHit.Action == "close");
-                detail.OnAction(closeHit.Action, PanelLayout.CloseButtonRect().MidX, PanelLayout.CloseButtonRect().MidY);
+                detail.Draw(canvas, listRect, new WidgetFrame(PreviewRenderer.DarkTheme, 255, 0f, null, true));
             }
+            WidgetHit configHit = detail.HitTest(PanelLayout.ConfigButtonRect().MidX,
+                PanelLayout.ConfigButtonRect().MidY, listRect);
+            AssertTrue(configHit.IsHit && configHit.Action == "config", "expanded panel has a settings button");
+            detail.OnAction(configHit.Action, PanelLayout.ConfigButtonRect().MidX, PanelLayout.ConfigButtonRect().MidY);
+            float configHeight = detail.MeasureHeight();
+            AssertClose(PanelLayout.ConfigHeight, configHeight, 0.001d, "config sub-page uses its own height");
+            var configRect = new SKRect(0f, 0f, detailWidth, configHeight);
+            using (var bitmap = new SKBitmap((int)detailWidth, (int)configHeight, SKColorType.Rgba8888, SKAlphaType.Premul))
+            using (var canvas = new SKCanvas(bitmap))
+            {
+                detail.Draw(canvas, configRect, new WidgetFrame(PreviewRenderer.DarkTheme, 255, 0f, null, true));
+                WidgetHit backHit = detail.HitTest(PanelLayout.BackButtonRect().MidX, PanelLayout.BackButtonRect().MidY, configRect);
+                AssertTrue(backHit.IsHit && backHit.Action == "back", "config sub-page has a back button");
+            }
+
+            SKRect card = PanelLayout.ConfigCardRect();
+            float inPanelSliderY = WidthSliderView.TrackRect(card).MidY;
+            float inPanelStart = WidthSliderView.XForWidth(config.WidgetWidth, card);
+            float inPanelEnd = WidthSliderView.XForWidth(200f, card);
+            detail.OnMouseDown(inPanelStart, inPanelSliderY);
+            detail.OnMouseMove(inPanelEnd, inPanelSliderY);
+            detail.OnMouseUp(inPanelEnd, inPanelSliderY);
+            AssertEqual(3, host.LayoutInvalidations, "in-panel slider invalidates widget layout once");
+            AssertClose(200d, WidgetWidth(), 0.001d, "in-panel slider width");
+            AssertTrue(File.ReadAllText(configPath).Contains("200", StringComparison.Ordinal),
+                "in-panel slider writes config.json");
+            host.FireRefresh();
+            AssertEqual(3, host.LayoutInvalidations, "refresh after in-panel edit does not invalidate again");
+
+            detail.OnAction("back", 0f, 0f);
+            AssertClose(listHeight, detail.MeasureHeight(), 0.001d, "Back returns to the adapter list height");
+            WidgetHit closeHit = detail.HitTest(PanelLayout.CloseButtonRect().MidX,
+                PanelLayout.CloseButtonRect().MidY, listRect);
+            AssertTrue(closeHit.IsHit && closeHit.Action == "close");
+            detail.OnAction(closeHit.Action, PanelLayout.CloseButtonRect().MidX, PanelLayout.CloseButtonRect().MidY);
             AssertTrue(host.ActiveDetailPage == null, "close action must close the host detail page");
 
             // Second click opens again; a second toggle via the widget closes it.
@@ -672,9 +741,9 @@ internal static class Program
 
             plugin.Dispose();
             AssertTrue(host.RefreshCallback == null, "Dispose must stop the scheduled refresh");
-            host.SetSetting("widgetWidth", "180");
-            AssertEqual(3, host.LayoutInvalidations, "Dispose unsubscribes settings changes");
-            AssertClose(160d, config.WidgetWidth, 0.001d, "config is unchanged after Dispose");
+            AssertEqual(0, host.SettingsReadCount, "plugin never read host settings / registry");
+            AssertEqual(0, host.SettingsWriteCount, "plugin never wrote host settings / registry");
+            AssertClose(200d, config.WidgetWidth, 0.001d, "config keeps the last slider width after Dispose");
         }
         finally
         {

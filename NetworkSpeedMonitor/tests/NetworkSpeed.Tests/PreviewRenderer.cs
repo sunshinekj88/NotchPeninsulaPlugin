@@ -30,6 +30,8 @@ internal static class PreviewRenderer
         NetworkSnapshot demo = BuildDemoSnapshot();
         RenderPanel(demo, DarkTheme, Path.Combine(outputDirectory, "panel-dark.png"), 0);
         RenderPanel(demo, LightTheme, Path.Combine(outputDirectory, "panel-light.png"), 0);
+        RenderPanel(demo, DarkTheme, Path.Combine(outputDirectory, "config-page-dark.png"), -1, showConfig: true);
+        RenderPanel(demo, LightTheme, Path.Combine(outputDirectory, "config-page-light.png"), -1, showConfig: true);
         RenderWidget(demo, DarkTheme, Path.Combine(outputDirectory, "widget-dark.png"));
         RenderWidget(demo, LightTheme, Path.Combine(outputDirectory, "widget-light.png"));
         RenderWidget(BuildExtremeSnapshot(), DarkTheme, Path.Combine(outputDirectory, "widget-clipped-dark.png"));
@@ -148,11 +150,16 @@ internal static class PreviewRenderer
         return values;
     }
 
-    private static void RenderPanel(NetworkSnapshot snapshot, RenderTheme theme, string path, int hoverRow)
+    private static void RenderPanel(
+        NetworkSnapshot snapshot, RenderTheme theme, string path, int hoverRow, bool showConfig = false)
     {
         int count = snapshot.Adapters.Length;
         float panelWidth = PanelLayout.Width;
-        float panelHeight = PanelLayout.DesiredHeight(count);
+        var source = new TestSource { Current = snapshot };
+        var config = new InMemoryWidgetConfig(WidgetConfig.DefaultWidgetWidth);
+        var page = new NetworkSpeedDetailPage(source, () => { }, config, () => { });
+        if (showConfig) page.OnAction("config", 0f, 0f);
+        float panelHeight = page.MeasureHeight();
         int bitmapWidth = (int)Math.Ceiling((panelWidth + Margin * 2f) * RenderScale);
         int bitmapHeight = (int)Math.Ceiling((panelHeight + Margin * 2f) * RenderScale);
 
@@ -161,9 +168,7 @@ internal static class PreviewRenderer
         bool dark = IsDark(theme);
         canvas.Clear(dark ? new SKColor(15, 17, 22) : new SKColor(228, 231, 237));
 
-        var source = new TestSource { Current = snapshot };
-        var page = new NetworkSpeedDetailPage(source, () => { });
-        if (hoverRow >= 0)
+        if (!showConfig && hoverRow >= 0)
         {
             float y = PanelLayout.ListTop
                       + (hoverRow - page.ScrollRow) * (PanelLayout.RowHeight + PanelLayout.RowGap)
@@ -210,7 +215,7 @@ internal static class PreviewRenderer
     {
         var source = new TestSource { Current = snapshot };
         var host = new PreviewHost();
-        var widget = new NetworkSpeedWidget(source, host, new FixedWidgetConfig(WidgetConfig.DefaultWidgetWidth));
+        var widget = new NetworkSpeedWidget(source, host, new InMemoryWidgetConfig(WidgetConfig.DefaultWidgetWidth));
         Box? layout = widget.Layout(34f);
         float slotWidth = WidgetKit.Measure(layout, WidgetKit.AutoPadX);
         float pillWidth = slotWidth + 32f;
