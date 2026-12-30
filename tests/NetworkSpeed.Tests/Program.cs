@@ -1,0 +1,530 @@
+using System.Diagnostics;
+using System.Reflection;
+using System.Runtime.Loader;
+using System.Text;
+using NotchPeninsula.Plugins;
+using SkiaSharp;
+using NetworkSpeedMonitor;
+
+namespace NetworkSpeed.Tests;
+
+internal static class Program
+{
+    private static int _passed;
+    private static int _failed;
+
+    public static int Main(string[] args)
+    {
+        Console.OutputEncoding = new UTF8Encoding(false);
+        AssemblyLoadContext.Default.Resolving += ResolveFromOutputDirectory;
+
+        bool runReal = args.Contains("--real", StringComparer.OrdinalIgnoreCase);
+        bool render = args.Contains("--render", StringComparer.OrdinalIgnoreCase);
+
+        Run("SpeedFormatter units and boundaries", TestSpeedFormatter);
+        Run("NetworkAdapterFilter visibility", TestAdapterFilter);
+        Run("NetworkAdapterFilter stable ordering", TestAdapterOrdering);
+        Run("Monitor rates, history and totals", TestMonitorRatesAndHistory);
+        Run("Monitor elapsed time and counter reset", TestMonitorElapsedAndReset);
+        Run("Monitor adapter add/remove and reader failure", TestMonitorMembershipAndErrors);
+        Run("Panel layout, hit testing and wheel", TestPanelLayoutAndInteractions);
+        Run("Widget layout and drawing smoke", TestWidgetSmoke);
+        Run("Plugin entry point, 1s timer tick, click-to-expand and close", TestPluginIntegration);
+
+        if (runReal) Run("Real Windows interface table and live 1s sample", TestRealWindows);
+        if (render) Run("Render PNG previews", TestRenderPreviews);
+
+        Console.WriteLine();
+        Console.WriteLine($"Tests: {_passed} passed, {_failed} failed");
+        return _failed == 0 ? 0 : 1;
+    }
+
+    private static Assembly? ResolveFromOutputDirectory(AssemblyLoadContext context, AssemblyName name)
+    {
+        string candidate = Path.Combine(AppContext.BaseDirectory, name.Name + ".dll");
+        return File.Exists(candidate) ? context.LoadFromAssemblyPath(candidate) : null;
+    }
+
+    private static void Run(string name, Action test)
+    {
+        try
+        {
+            test();
+            _passed++;
+            Console.WriteLine("[PASS] " + name);
+        }
+        catch (Exception ex)
+        {
+            _failed++;
+            Console.WriteLine("[FAIL] " + name + ": " + ex.Message);
+            Console.WriteLine(ex.StackTrace);
+        }
+    }
+
+    // ---------------------------------------------------------------- formatter
+
+    private static void TestSpeedFormatter()
+    {
+        AssertEqual("0 B/s", SpeedFormatter.Format(0d));
+        AssertEqual("0 B/s", SpeedFormatter.Format(-10d));
+        AssertEqual("0 B/s", SpeedFormatter.Format(double.NaN));
+        AssertEqual("0 B/s", SpeedFormatter.Format(double.PositiveInfinity));
+        AssertEqual("512 B/s", SpeedFormatter.Format(512d));
+        AssertEqual("1023 B/s", SpeedFormatter.Format(1023.4d));
+        AssertEqual("1 KB/s", SpeedFormatter.Format(1023.5d));
+        AssertEqual("1 KB/s", SpeedFormatter.Format(1024d));
+        AssertEqual("1.5 KB/s", SpeedFormatter.Format(1536d));
+        AssertEqual("1023 KB/s", SpeedFormatter.Format(1023d * 1024d));
+        AssertEqual("1 MB/s", SpeedFormatter.Format(1023.96d * 1024d));
+        AssertEqual("1 MB/s", SpeedFormatter.Format(1024d * 1024d));
+        AssertEqual("23.4 MB/s", SpeedFormatter.Format(23.4d * 1024d * 1024d));
+        AssertEqual("1 GB/s", SpeedFormatter.Format(1024d * 1024d * 1024d));
+        AssertEqual("1 TB/s", SpeedFormatter.Format(1024d * 1024d * 1024d * 1024d));
+        AssertEqual("10 KB/s", SpeedFormatter.Format(10d * 1024d));
+    }
+
+    // ---------------------------------------------------------------- filter
+
+    private static RawInterface Raw(
+        ulong key,
+        string name,
+        string description,
+        uint type = 6,
+        uint tunnel = 0,
+        byte flags = 0x05,
+        uint oper = 1,
+        uint admin = 1,
+        ulong inOctets = 1000,
+        ulong outOctets = 2000)
+        => new(key, (uint)key, name, description, type, tunnel, flags, oper, admin, inOctets, outOctets);
+
+    private static void TestAdapterFilter()
+    {
+        var rows = new List<RawInterface>
+        {
+            Raw(1, "WLAN 2", "Intel(R) Wi-Fi 6E AX210 160MHz", type: 71, flags: 0x05),
+            Raw(2, "以太网 2", "Xbox Wireless Adapter for Windows", flags: 0x05),
+            Raw(3, "vEthernet (Default Switch)", "Hyper-V Virtual Ethernet Adapter", flags: 0x00),
+            Raw(4, "vSwitch (Default Switch)", "Hyper-V Virtual Switch Extension Adapter", flags: 0x00),
+            Raw(5, "WLAN 2-WFP Native MAC Layer LightWeight Filter-0000",
+                "Intel(R) Wi-Fi 6E AX210 160MHz-WFP Native MAC Layer LightWeight Filter-0000", type: 71, flags: 0x02),
+            Raw(6, "本地连接* 8", "WAN Miniport (IP)"),
+            Raw(7, "以太网", "Intel(R) Ethernet Connection (2) I219-V", oper: 2),
+            Raw(8, "Loopback Pseudo-Interface 1", "Software Loopback Interface 1", type: 24),
+            Raw(9, "Teredo", "Teredo Tunneling Pseudo-Interface", type: 131, tunnel: 1),
+            Raw(10, "以太网(内核调试器)", "Microsoft Kernel Debug Network Adapter"),
+            Raw(11, "Npcap Loopback Adapter", "Npcap Loopback Adapter"),
+            Raw(12, "隐藏的调度器", "Some QoS Packet Scheduler-0000", flags: 0x00),
+            Raw(13, "另一条 WLAN 描述过滤层", "Intel(R) Wi-Fi 6E AX210 160MHz", type: 71, flags: 0x00),
+            Raw(14, "", "No friendly name"),
+            // A duplicate row with the only hardware entry's key must collapse into one adapter.
+            Raw(1, "WLAN 2 WFP duplicate", "Intel(R) Wi-Fi 6E AX210 160MHz-WFP Native MAC Layer", type: 71, flags: 0x02),
+        };
+
+        List<RawInterface> visible = NetworkAdapterFilter.Prepare(rows);
+        AssertEqual(4, visible.Count, "visible adapter count (hidden + duplicate rows must be removed)");
+        AssertEqual("WLAN 2", visible[0].Name);
+        AssertEqual("以太网 2", visible[1].Name);
+        AssertEqual("vEthernet (Default Switch)", visible[2].Name);
+        AssertEqual("另一条 WLAN 描述过滤层", visible[3].Name);
+
+        AssertTrue(!NetworkAdapterFilter.IsVisible(Raw(20, "WAN", "WAN Miniport (PPPOE)", type: 23)));
+        AssertTrue(NetworkAdapterFilter.IsVisible(Raw(21, "PPP", "Broadband PPPoE", type: 23, tunnel: 0)),
+            "a real point-to-point WAN adapter is not confused with a WAN Miniport");
+        AssertTrue(NetworkAdapterFilter.IsVisible(Raw(22, "TAP", "TAP-Windows Adapter V9 #2", type: 53, flags: 0x00)));
+    }
+
+    private static void TestAdapterOrdering()
+    {
+        var rows = new[]
+        {
+            Raw(30, "AAA Virtual", "virtual", flags: 0x00),
+            Raw(31, "Zeta", "physical z", flags: 0x01),
+            Raw(32, "Beta", "physical b", flags: 0x01),
+            Raw(33, "vEthernet (Default Switch)", "virtual e", flags: 0x00),
+        };
+
+        List<RawInterface> visible = NetworkAdapterFilter.Prepare(rows);
+        AssertEqual("Beta,Zeta,AAA Virtual,vEthernet (Default Switch)",
+            string.Join(",", visible.Select(r => r.Name)));
+    }
+
+    // ---------------------------------------------------------------- monitor
+
+    private static void TestMonitorRatesAndHistory()
+    {
+        long hz = Stopwatch.Frequency;
+        long clock = 100 * hz;
+        var rows = new List<RawInterface>
+        {
+            Raw(1, "A", "Alpha", inOctets: 1000, outOctets: 2000),
+            Raw(2, "B", "Bravo", inOctets: 500, outOctets: 0),
+            Raw(3, "Hidden", "WAN Miniport (IP)", flags: 0x00, inOctets: 999_999, outOctets: 999_999),
+        };
+        var monitor = new NetworkSpeedSampler(() => rows, () => clock);
+
+        NetworkSnapshot baseline = monitor.Sample();
+        AssertEqual(2, baseline.Adapters.Length);
+        AssertClose(0d, baseline.ReceiveBytesPerSecond, 0.001);
+        AssertClose(0d, baseline.SendBytesPerSecond, 0.001);
+        AssertEqual("A", baseline.Adapters[0].Name);
+        AssertEqual("B", baseline.Adapters[1].Name);
+        AssertClose(0d, baseline.Adapters[0].ReceiveHistory[^1], 0.001);
+        AssertEqual(NetworkSnapshot.HistoryLength, baseline.Adapters[0].ReceiveHistory.Length);
+
+        clock += hz;
+        rows[0] = rows[0] with { InOctets = 1000 + 2048, OutOctets = 2000 + 1024 };
+        rows[1] = rows[1] with { OutOctets = 512 };
+        NetworkSnapshot first = monitor.Sample();
+
+        AssertClose(2048d, first.Adapters[0].ReceiveBytesPerSecond, 0.01);
+        AssertClose(1024d, first.Adapters[0].SendBytesPerSecond, 0.01);
+        AssertClose(0d, first.Adapters[1].ReceiveBytesPerSecond, 0.01);
+        AssertClose(512d, first.Adapters[1].SendBytesPerSecond, 0.01);
+        AssertClose(2048d, first.ReceiveBytesPerSecond, 0.01, "lower rows must not leak into total");
+        AssertClose(1536d, first.SendBytesPerSecond, 0.01);
+        AssertClose(2048f, first.Adapters[0].ReceiveHistory[^1], 0.1f);
+        AssertClose(0f, first.Adapters[0].ReceiveHistory[^2], 0.1f);
+        AssertClose(512f, first.Adapters[1].SendHistory[^1], 0.1f);
+        AssertClose(0f, first.Adapters[1].SendHistory[^2], 0.1f);
+
+        clock += 2 * hz;
+        rows[0] = rows[0] with { InOctets = 1000 + 2048 + 4096 };
+        NetworkSnapshot delayed = monitor.Sample();
+        AssertClose(2048d, delayed.Adapters[0].ReceiveBytesPerSecond, 0.01, "elapsed-time division");
+        AssertClose(0d, delayed.Adapters[0].SendBytesPerSecond, 0.01);
+        AssertClose(0d, delayed.Adapters[1].ReceiveBytesPerSecond, 0.01);
+        AssertClose(0d, delayed.Adapters[1].SendBytesPerSecond, 0.01);
+        AssertClose(2048f, delayed.Adapters[0].ReceiveHistory[^2], 0.1f, "history shifts by one sample");
+        AssertClose(2048f, delayed.Adapters[0].ReceiveHistory[^1], 0.1f);
+
+        AssertEqual(2, delayed.Adapters.Length, "hidden adapters never appear");
+    }
+
+    private static void TestMonitorElapsedAndReset()
+    {
+        long hz = Stopwatch.Frequency;
+        long clock = 500 * hz;
+        var rows = new List<RawInterface>
+        {
+            Raw(1, "A", "Alpha", inOctets: 10_000, outOctets: 20_000),
+        };
+        var monitor = new NetworkSpeedSampler(() => rows, () => clock);
+        NetworkSnapshot baseline = monitor.Sample();
+
+        clock += hz / 100;
+        NetworkSnapshot tooSoon = monitor.Sample();
+        AssertTrue(ReferenceEquals(tooSoon, baseline), "a <50ms tick must not publish a new snapshot");
+
+        clock += hz; // 1.01s since baseline
+        rows[0] = rows[0] with { InOctets = 10_000 + 1010 };
+        NetworkSnapshot measured = monitor.Sample();
+        AssertClose(1010d / 1.01d, measured.Adapters[0].ReceiveBytesPerSecond, 0.5d, "actual elapsed time is used");
+
+        // 32-bit style counter wrap/reset: treat the sample as zero instead of a huge spike.
+        clock += hz;
+        rows[0] = rows[0] with { InOctets = 50 };
+        NetworkSnapshot wrapped = monitor.Sample();
+        AssertClose(0d, wrapped.Adapters[0].ReceiveBytesPerSecond, 0.001, "counter reset");
+        AssertClose(0d, wrapped.Adapters[0].SendBytesPerSecond, 0.001);
+
+        clock += hz;
+        rows[0] = rows[0] with { InOctets = 150, OutOctets = 20_000 + 2048 };
+        NetworkSnapshot recovered = monitor.Sample();
+        AssertClose(100d, recovered.Adapters[0].ReceiveBytesPerSecond, 0.01, "rates recover after reset");
+        AssertClose(2048d, recovered.Adapters[0].SendBytesPerSecond, 0.01);
+
+        clock += hz;
+        var unchanged = rows[0];
+        rows[0] = unchanged with { InOctets = 250, OutOctets = unchanged.OutOctets + 1024 };
+        NetworkSnapshot third = monitor.Sample();
+        AssertClose(100d, third.Adapters[0].ReceiveBytesPerSecond, 0.01);
+        AssertClose(1024d, third.Adapters[0].SendBytesPerSecond, 0.01);
+    }
+
+    private static void TestMonitorMembershipAndErrors()
+    {
+        long hz = Stopwatch.Frequency;
+        long clock = 1 * hz;
+        bool fail = false;
+        var rows = new List<RawInterface>
+        {
+            Raw(1, "A", "Alpha", inOctets: 0, outOctets: 0),
+        };
+        var monitor = new NetworkSpeedSampler(() =>
+        {
+            if (fail) throw new InvalidOperationException("simulated failure");
+            return rows;
+        }, () => clock);
+
+        monitor.Sample();
+        clock += hz;
+        rows[0] = rows[0] with { InOctets = 1024 };
+        NetworkSnapshot running = monitor.Sample();
+        AssertClose(1024d, running.ReceiveBytesPerSecond, 0.01);
+
+        // A reader failure keeps the last good snapshot and baseline; the next good
+        // sample measures across the full skipped interval.
+        fail = true;
+        clock += hz;
+        NetworkSnapshot failed = monitor.Sample();
+        AssertTrue(ReferenceEquals(failed, running), "reader failure returns last good snapshot");
+        fail = false;
+        clock += hz;
+        rows[0] = rows[0] with { InOctets = 1024 + 4096 };
+        NetworkSnapshot recovered = monitor.Sample();
+        AssertClose(2048d, recovered.ReceiveBytesPerSecond, 0.01, "two-second interval after failure");
+
+        // A new adapter first appears with zero rate and a fresh history, then gets rates.
+        clock += hz;
+        rows.Add(Raw(2, "D", "Delta", inOctets: 777, outOctets: 333));
+        NetworkSnapshot appeared = monitor.Sample();
+        AssertEqual(2, appeared.Adapters.Length);
+        AssertEqual("D", appeared.Adapters[1].Name);
+        AssertClose(0d, appeared.Adapters[1].ReceiveBytesPerSecond, 0.001);
+        AssertClose(0d, appeared.Totals(), 0.001);
+
+        clock += hz;
+        rows[1] = rows[1] with { InOctets = 777 + 100, OutOctets = 333 + 200 };
+        NetworkSnapshot second = monitor.Sample();
+        AssertClose(100d, second.Adapters[1].ReceiveBytesPerSecond, 0.01);
+        AssertClose(200d, second.Adapters[1].SendBytesPerSecond, 0.01);
+        AssertClose(100d, second.ReceiveBytesPerSecond, 0.01);
+        AssertClose(200d, second.SendBytesPerSecond, 0.01);
+
+        // Removal and re-appearance resets that adapter's baseline.
+        clock += hz;
+        rows.RemoveAt(1);
+        NetworkSnapshot removed = monitor.Sample();
+        AssertEqual(1, removed.Adapters.Length);
+        AssertClose(0d, removed.ReceiveBytesPerSecond, 0.001);
+
+        clock += hz;
+        rows.Add(Raw(2, "D", "Delta", inOctets: 9999, outOctets: 8888));
+        NetworkSnapshot reappeared = monitor.Sample();
+        AssertEqual(2, reappeared.Adapters.Length);
+        AssertClose(0d, reappeared.Adapters[1].ReceiveBytesPerSecond, 0.001, "baseline resets on re-appearance");
+        AssertClose(0f, reappeared.Adapters[1].ReceiveHistory[^1], 0.001f);
+
+        monitor.Dispose();
+        NetworkSnapshot afterDispose = monitor.Sample();
+        AssertTrue(ReferenceEquals(afterDispose, reappeared), "disposed monitor is inert");
+    }
+
+    // ---------------------------------------------------------------- UI
+
+    private static void TestPanelLayoutAndInteractions()
+    {
+        AssertClose(156f, PanelLayout.DesiredHeight(0), 0.001f);
+        AssertClose(312f, PanelLayout.DesiredHeight(3), 0.001f);
+        AssertClose(470f, PanelLayout.DesiredHeight(5), 0.001f);
+        AssertClose(480f, PanelLayout.DesiredHeight(6), 0.001f);
+        AssertClose(480f, PanelLayout.DesiredHeight(20), 0.001f);
+        AssertEqual(3, PanelLayout.VisibleRowCount(312f));
+        AssertEqual(5, PanelLayout.VisibleRowCount(480f));
+        AssertClose(230f, PanelLayout.VisibleListHeight(3, 312f), 0.001f);
+        AssertClose(388f, PanelLayout.VisibleListHeight(7, 480f), 0.001f);
+        AssertEqual(1, PanelLayout.MaxScrollRow(6, 480f));
+        AssertEqual(2, PanelLayout.MaxScrollRow(7, 480f));
+
+        var source = new TestSource { Current = PreviewRenderer.BuildOverflowSnapshot() };
+        int closed = 0;
+        var page = new NetworkSpeedDetailPage(source, () => closed++);
+        var rect = new SKRect(0f, 0f, PanelLayout.Width, PanelLayout.DesiredHeight(source.Current.Adapters.Length));
+        SKRect close = PanelLayout.CloseButtonRect();
+
+        WidgetHit closeHit = page.HitTest(close.MidX, close.MidY, rect);
+        AssertTrue(closeHit.IsHit && closeHit.Action == "close", "close button hit");
+        AssertTrue(!page.HitTest(30f, PanelLayout.ListTop + 20f, rect).IsHit, "rows are not action buttons");
+        page.OnAction("close", close.MidX, close.MidY);
+        AssertEqual(1, closed);
+        page.OnAction("unknown", 0f, 0f);
+        AssertEqual(1, closed);
+
+        // Animated rect at half size: the same target close center must map through
+        // the inverse layout transform (the host passes rect-relative coordinates).
+        var half = new SKRect(0f, 0f, rect.Width * 0.5f, rect.Height * 0.5f);
+        float mappedX = half.Width * 0.5f + (close.MidX - PanelLayout.Width * 0.5f) * 0.5f;
+        float mappedY = half.Height * 0.5f + (close.MidY - rect.Height * 0.5f) * 0.5f;
+        WidgetHit animatedHit = page.HitTest(mappedX, mappedY, half);
+        AssertTrue(animatedHit.IsHit && animatedHit.Action == "close", "close hit during expand animation");
+
+        page.OnMouseMove(30f, PanelLayout.ListTop + 18f);
+        AssertEqual(0, page.HoverRow);
+        page.OnMouseMove(close.MidX, close.MidY);
+        AssertEqual(-1, page.HoverRow);
+        page.OnMouseLeave();
+        AssertEqual(-1, page.HoverRow);
+
+        page.OnWheel(-120, 30f, PanelLayout.ListTop + 18f);
+        AssertEqual(1, page.ScrollRow);
+        page.OnWheel(-120, 30f, PanelLayout.ListTop + 18f);
+        AssertEqual(2, page.ScrollRow);
+        page.OnWheel(-120, 30f, PanelLayout.ListTop + 18f);
+        AssertEqual(2, page.ScrollRow, "wheel clamps at bottom");
+        page.OnWheel(120, 30f, PanelLayout.ListTop + 18f);
+        AssertEqual(1, page.ScrollRow);
+
+        // A source that loses adapters clamps a stale scroll offset on the next move.
+        source.Current = PreviewRenderer.BuildDemoSnapshot();
+        page.OnWheel(120, 30f, PanelLayout.ListTop);
+        page.OnWheel(120, 30f, PanelLayout.ListTop);
+        AssertEqual(0, page.ScrollRow);
+    }
+
+    private static void TestWidgetSmoke()
+    {
+        var source = new TestSource { Current = PreviewRenderer.BuildDemoSnapshot() };
+        var widget = new NetworkSpeedWidget(source, new PreviewHost());
+        AssertEqual(NetworkSpeedInfo.WidgetId, widget.Id);
+        AssertTrue(widget.DetailPage != null);
+        AssertTrue(widget.WidthVaries);
+
+        Box? layout = widget.Layout(34f);
+        float width = WidgetKit.Measure(layout, WidgetKit.AutoPadX);
+        AssertTrue(width > 60f && width < 250f, "reasonable compact widget width, got " + width);
+
+        using var bitmap = new SKBitmap(320, 44, SKColorType.Rgba8888, SKAlphaType.Premul);
+        using var canvas = new SKCanvas(bitmap);
+        canvas.Clear(new SKColor(10, 11, 14));
+        var rect = new SKRect(8f, 5f, 8f + width, 39f);
+        widget.Draw(canvas, rect, new WidgetFrame(PreviewRenderer.DarkTheme, 255, 0f, null, false));
+        WidgetHit hit = widget.HitTest(rect.MidX, rect.MidY, rect);
+        AssertTrue(hit.IsHit && hit.Action == "open");
+        AssertTrue(!widget.HitTest(-1f, 10f, rect).IsHit);
+
+        source.Current = NetworkSnapshot.Empty;
+        AssertTrue(WidgetKit.Measure(widget.Layout(34f), WidgetKit.AutoPadX) > 40f, "empty snapshot still renders zeros");
+    }
+
+    private static void TestRenderPreviews()
+    {
+        string output = Path.Combine(Directory.GetCurrentDirectory(), "artifacts");
+        PreviewRenderer.RenderAll(output);
+        string[] expected =
+        {
+            "panel-dark.png", "panel-light.png", "widget-dark.png", "widget-light.png",
+            "panel-overflow-dark.png", "panel-overflow-light.png",
+        };
+        foreach (string name in expected)
+        {
+            string path = Path.Combine(output, name);
+            AssertTrue(File.Exists(path), "missing preview " + name);
+            var info = new FileInfo(path);
+            AssertTrue(info.Length > 2000, "preview is suspiciously small: " + name);
+        }
+    }
+
+    private static void TestPluginIntegration()
+    {
+        Assembly assembly = typeof(NetworkSpeedPlugin).Assembly;
+        Type? entryType = assembly.GetExportedTypes()
+            .SingleOrDefault(type => typeof(INotchPlugin).IsAssignableFrom(type)
+                                     && !type.IsAbstract
+                                     && type.GetConstructor(Type.EmptyTypes) != null);
+        AssertTrue(entryType != null, "assembly must expose exactly one public parameterless INotchPlugin");
+
+        var plugin = (INotchPlugin)Activator.CreateInstance(entryType!)!;
+        AssertEqual(NetworkSpeedInfo.PluginId, plugin.Id);
+        AssertEqual("1.0.0", plugin.Version);
+        AssertTrue(!string.IsNullOrWhiteSpace(plugin.DisplayName));
+
+        var host = new PreviewHost();
+        plugin.Initialize(host);
+        AssertTrue(host.Widget != null, "Initialize must register a widget");
+        AssertTrue(host.Widget is IAutoWidthWidget, "collapsed widget uses AutoWidth");
+        AssertEqual(NetworkSpeedInfo.WidgetId, host.Widget!.Id);
+        AssertEqual(TimeSpan.FromSeconds(1), host.RefreshInterval!.Value, "refresh interval must be 1 second");
+        AssertTrue(host.Widget.DetailPage != null, "widget must expose a detail page");
+
+        Thread.Sleep(1100);
+        host.FireRefresh();
+        Box? layout = ((IAutoWidthWidget)host.Widget).Layout(34f);
+        AssertTrue(WidgetKit.Measure(layout, WidgetKit.AutoPadX) > 40f, "widget lays out after refresh");
+
+        // Clicking the collapsed row opens the list through the host's toggle entry point.
+        WidgetHit openHit = host.Widget.HitTest(10f, 10f, new SKRect(0f, 0f, 140f, 34f));
+        AssertTrue(openHit.IsHit && openHit.Action == "open");
+        host.Widget.OnLeftClick(openHit.Action, 10f, 10f);
+        AssertEqual(NetworkSpeedInfo.WidgetId, host.ActiveDetailWidgetId);
+        AssertTrue(host.ActiveDetailPage != null);
+        AssertTrue(ReferenceEquals(host.ActiveDetailPage, host.Widget.DetailPage), "detail page instance is cached");
+
+        // The expanded list draws with the real adapter snapshot and closes from its × button.
+        IDetailPage detail = host.ActiveDetailPage!;
+        float detailWidth = detail.MeasureWidth();
+        float detailHeight = detail.MeasureHeight();
+        AssertTrue(detailWidth >= 180f && detailWidth <= 1000f);
+        AssertTrue(detailHeight >= 48f && detailHeight <= 480f);
+        var detailRect = new SKRect(0f, 0f, detailWidth, detailHeight);
+        using (var bitmap = new SKBitmap((int)detailWidth, (int)detailHeight, SKColorType.Rgba8888, SKAlphaType.Premul))
+        using (var canvas = new SKCanvas(bitmap))
+        {
+            detail.Draw(canvas, detailRect, new WidgetFrame(PreviewRenderer.DarkTheme, 255, 0f, null, true));
+            WidgetHit closeHit = detail.HitTest(PanelLayout.CloseButtonRect().MidX,
+                PanelLayout.CloseButtonRect().MidY, detailRect);
+            AssertTrue(closeHit.IsHit && closeHit.Action == "close");
+            detail.OnAction(closeHit.Action, PanelLayout.CloseButtonRect().MidX, PanelLayout.CloseButtonRect().MidY);
+        }
+        AssertTrue(host.ActiveDetailPage == null, "close action must close the host detail page");
+
+        // Second click opens again; a second toggle via the widget closes it.
+        host.Widget.OnLeftClick(openHit.Action, 10f, 10f);
+        AssertTrue(host.ActiveDetailPage != null);
+        host.Widget.OnLeftClick(openHit.Action, 10f, 10f);
+        AssertTrue(host.ActiveDetailPage == null);
+
+        ((IDisposable)plugin).Dispose();
+        AssertTrue(host.RefreshCallback == null, "Dispose must stop the scheduled refresh");
+    }
+
+    private static void TestRealWindows()
+    {
+        IReadOnlyList<RawInterface> raw = WindowsNetworkInterfaceSource.Read();
+        List<RawInterface> visible = NetworkAdapterFilter.Prepare(raw);
+        Console.WriteLine($"  raw rows: {raw.Count}; visible adapters: {visible.Count}");
+        foreach (RawInterface adapter in visible)
+        {
+            Console.WriteLine($"  - {adapter.Name} | {adapter.Description} | in={adapter.InOctets} out={adapter.OutOctets}");
+        }
+
+        AssertTrue(raw.Count > 0, "GetIfTable2 should return rows");
+        AssertTrue(visible.All(a => a.OperStatus == 1 && a.AdminStatus == 1));
+
+        var monitor = new NetworkSpeedSampler(WindowsNetworkInterfaceSource.Read);
+        NetworkSnapshot baseline = monitor.Sample();
+        Thread.Sleep(1100);
+        NetworkSnapshot live = monitor.Sample();
+        Console.WriteLine($"  live totals: down {SpeedFormatter.Format(live.ReceiveBytesPerSecond)}, up {SpeedFormatter.Format(live.SendBytesPerSecond)}");
+        foreach (AdapterSnapshot adapter in live.Adapters)
+        {
+            Console.WriteLine($"  - {adapter.Name}: down {SpeedFormatter.Format(adapter.ReceiveBytesPerSecond)}, up {SpeedFormatter.Format(adapter.SendBytesPerSecond)}");
+        }
+
+        AssertTrue(live.Adapters.All(a => a.ReceiveBytesPerSecond >= 0d && a.SendBytesPerSecond >= 0d));
+        AssertTrue(live.ReceiveBytesPerSecond >= 0d && live.SendBytesPerSecond >= 0d);
+    }
+
+    // ---------------------------------------------------------------- assertions
+
+    private static void AssertEqual<T>(T expected, T actual, string? message = null)
+    {
+        if (!EqualityComparer<T>.Default.Equals(expected, actual))
+            throw new InvalidOperationException((message != null ? message + ": " : "")
+                + $"expected [{expected}], got [{actual}]");
+    }
+
+    private static void AssertClose(double expected, double actual, double tolerance, string? message = null)
+    {
+        if (double.IsNaN(actual) || Math.Abs(expected - actual) > tolerance)
+            throw new InvalidOperationException((message != null ? message + ": " : "")
+                + $"expected {expected} ± {tolerance}, got {actual}");
+    }
+
+    private static void AssertTrue(bool condition, string? message = null)
+    {
+        if (!condition) throw new InvalidOperationException(message ?? "assertion failed");
+    }
+
+    private static double Totals(this NetworkSnapshot snapshot) => snapshot.ReceiveBytesPerSecond + snapshot.SendBytesPerSecond;
+}

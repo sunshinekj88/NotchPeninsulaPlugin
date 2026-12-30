@@ -1,0 +1,49 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <OutputType>Library</OutputType>
+    <AssemblyName>NetworkSpeedMonitor</AssemblyName>
+    <RootNamespace>NetworkSpeedMonitor</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <Deterministic>true</Deterministic>
+    <DebugType>none</DebugType>
+    <Version>1.0.0</Version>
+    <Company>NPS Community</Company>
+    <Product>实时网速</Product>
+
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="src\**\*.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Compile-time host API reference only. The real NotchPeninsula.dll is provided by the host at runtime. -->
+    <Reference Include="NotchPeninsula">
+      <HintPath>$(MSBuildProjectDirectory)\eng\host\NotchPeninsula.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <!-- Compile against the host's SkiaSharp version, but do not copy SkiaSharp into the plugin output. -->
+    <PackageReference Include="SkiaSharp" Version="2.88.8">
+      <PrivateAssets>all</PrivateAssets>
+      <ExcludeAssets>runtime</ExcludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <Target Name="PublishToDist" AfterTargets="Build">
+    <PropertyGroup>
+      <DistDir>$(MSBuildProjectDirectory)\dist\NetworkSpeedMonitor\</DistDir>
+    </PropertyGroup>
+    <MakeDir Directories="$(DistDir)" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(DistDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\plugin.json" DestinationFolder="$(DistDir)" SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>

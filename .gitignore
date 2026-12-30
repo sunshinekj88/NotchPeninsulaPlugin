@@ -1,0 +1,18 @@
+# Local build caches / host API reference used only on this machine
+.dotnet/
+.nuget/
+.hostref/
+.packages/
+.refs/
+.run/
+# Sandbox-only build helpers (not part of the public repo)
+/tools/
+
+# Build output
+bin/
+obj/
+**/bin/
+**/obj/
+
+# Local scratch
+.scratch/
