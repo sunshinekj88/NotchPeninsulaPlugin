@@ -17,21 +17,37 @@
 | 插件 Id | `com.nps.networkspeed` |
 | 组件 Id | `com.nps.networkspeed.widget` |
 | 显示名 | 实时网速 |
-| 版本 | 1.0.0 |
+| 版本 | 1.1.0 |
 | 宿主 | NotchPeninsula v2.3.6（插件 API 2.3.6） |
 | 目标框架 | `net10.0-windows10.0.19041.0` |
 | 发布文件 | `NetworkSpeedMonitor.dll`、`plugin.json` |
 
 ## 功能
 
-- **收起态**：灵动岛上显示 `▼ 下行速率  ▲ 上行速率`，宽度随文字自动伸缩，末尾的 `⌄` 提示可点击展开。
+- **收起态**：灵动岛上显示 `▼ 下行速率  ▲ 上行速率`，末尾不显示 `⌄` 等箭头；总宽度固定（默认 160px），下行和上行各占一个固定文本列，数字或单位过长时直接裁剪隐藏；速度刷新不会改变灵动岛宽度。
 - **每秒自动刷新**：通过 `IPluginHost.ScheduleRefresh(1s)` 每秒采样一次；初始化时先记一次计数器基线，因此第一次定时回调就能得到真实速率，不会白等一秒。
 - **点击展开**：左键点击收起态胶囊，通过 `IPluginHost.ToggleDetailPage` 展开列表；右键由宿主按默认规则展开同一个详情页。
 - **适配器列表**：每项显示友好名称、硬件描述、`收` / `发` 实时速率，以及最近 30 次采样的双色迷你趋势图（绿 = 下行，蓝 = 上行）。
 - **实时更新的展开面板**：展开后列表与胶囊使用同一份每秒快照，不冻结、不需要重新展开。
 - **滚动与关闭**：最多同时显示 5 个网卡卡片，更多时右侧出现滚动条，滚轮每次滚动一项；右上角 `×`、右键、或鼠标离开面板 10 秒后自动收起。
 - **主题兼容**：文字通过宿主 `PluginTone` 逐元素适配明暗，图形颜色随主题深浅切换；所有颜色与透明度都乘以 `frame.Alpha`，支持实体、亚克力、液态玻璃和淡入 / 展开动画。
-- **稳定排序**：物理网卡在前、虚拟网卡在后，组内按名称排序，不随实时流量抖动换位。当前机器上的顺序为 `WLAN 2`、`以太网 2`、`vEthernet (Default Switch)`，与参考图一致。
+- **稳定排序**：物理网卡在前、虚拟网卡在后，组内按名称排序，不随实时流量抖动换位。在无附加虚拟网卡的验证环境中，顺序为 `WLAN 2`、`以太网 2`、`vEthernet (Default Switch)`，与参考图一致；实际列表随系统当前启用 / 连接的适配器动态变化。
+
+## 固定宽度与配置
+
+- 收起态总宽度（slot width）包含两侧箭头、间距和两个速率文本列。默认 **160px**，可在配置中改为 **96–400px** 的整数。
+- 布局：左右箭头各 7px，箭头与文字间距 3px，两列间距 8px；文字区均分为两个等宽列（默认 160px 时每列 **65px**）。`数字 + 单位` 超出列宽时直接裁剪，不换行、不加省略号、不挤压另一列，也不会改变灵动岛宽度。
+- 宽度只在配置值变化时通过 `InvalidateWidgetLayout()` 重新测量；每秒网速刷新只更新内存快照并重绘，**不再**因数字 / 单位变长变短而请求重排。
+- 配置文件：`%LOCALAPPDATA%\NotchPeninsula\NetworkSpeedMonitor\config.json`（首次加载插件时自动创建）：
+
+  ```json
+  {
+    "widgetWidth": 160
+  }
+  ```
+
+- 保存后最多约 1 秒自动生效，无需重启宿主；解析时容忍 JSON 注释和尾随逗号。数值越界会夹取到 96–400；非法 JSON / 非法值会保留上一次有效宽度；删除文件后下次刷新自动恢复默认 160。示例见 [config.example.json](config.example.json)。
+- NotchPeninsula v2.3.6 的插件设置子页当前没有可用入口（宿主源码中 `OpenPluginSettings` 未接线），因此宽度通过上述 JSON 文件配置，而不是在宿主设置窗口中调整。
 
 ## 安装
 
@@ -46,7 +62,7 @@
          └─ plugin.json
    ```
 
-3. 也可以在 NotchPeninsula 的「我的插件」中导入 [NetworkSpeedMonitor-1.0.0.zip](dist/NetworkSpeedMonitor-1.0.0.zip)（或把 `.dll` / `.zip` 拖入插件窗口）。
+3. 也可以在 NotchPeninsula 的「我的插件」中导入 [NetworkSpeedMonitor-1.1.0.zip](dist/NetworkSpeedMonitor-1.1.0.zip)（或把 `.dll` / `.zip` 拖入插件窗口）。
 4. 确认「设置 → 显示设置 → 显示内容」里勾选了 **实时网速**。若刚手动拷入插件，重启一次宿主即可看到胶囊。
 
 > 发布包里只有插件自己的 DLL 与清单，不包含 `NotchPeninsula.dll` 和 `SkiaSharp.dll`——这两份程序集由宿主在运行时提供。
@@ -82,7 +98,7 @@
 - `Hyper-V Virtual Switch Extension Adapter`（`vSwitch (Default Switch)` 本身是虚拟交换机扩展，不是面向用户的上网适配器）；
 - `Kernel Debug`、`Microsoft ISATAP`、`Teredo Tunneling`、`IP-HTTPS Platform`、`6to4 Adapter`、`Loopback Adapter` 等伪接口。
 
-保留下来的包括真实硬件网卡（Wi-Fi、有线、USB、Xbox 无线适配器等）以及用户可见的虚拟网卡（`vEthernet (...)`、Hyper-V 虚拟以太网、蓝牙 PAN、TAP / VPN 等，只要它们处于 Up）。在本机真实枚举到 106 行原始记录，筛选后为 3 个适配器：
+保留下来的包括真实硬件网卡（Wi-Fi、有线、USB、Xbox 无线适配器等）以及用户可见的虚拟网卡（`vEthernet (...)`、Hyper-V 虚拟以太网、蓝牙 PAN、TAP / VPN 等，只要它们处于 Up）。在一次验证中，本机真实枚举到 106 行原始记录，筛选后为 3 个适配器（当系统打开 VPN / TAP、虚拟网卡等时，列表会按实时 Up 状态相应增减）：
 
 ```text
 WLAN 2                      Intel(R) Wi-Fi 6E AX210 160MHz
@@ -97,7 +113,8 @@ NetworkSpeedMonitor.csproj        插件工程（库）
 plugin.json                       宿主入口清单
 src/
   NetworkSpeedPlugin.cs           入口类：初始化、1 秒刷新调度、布局失效通知
-  NetworkSpeedWidget.cs           收起态组件（IAutoWidthWidget）
+  NetworkSpeedWidget.cs           收起态组件：固定宽度、双列裁剪（IAutoWidthWidget）
+  WidgetConfig.cs                 宽度配置读取、校验、默认文件生成与热重载
   NetworkSpeedDetailPage.cs       展开面板（IDetailPage）
   PanelLayout.cs                  面板尺寸 / 行 / 滚动几何（绘制与命中共用）
   ThemePalette.cs                 深浅主题配色
@@ -107,6 +124,7 @@ src/
   WindowsNetworkInterfaceSource.cs  GetIfTable2 P/Invoke 与固定偏移解析
   NetworkModels.cs                原始行 / 适配器快照 / 汇总快照
   SpeedFormatter.cs               速率格式化
+config.example.json               宽度配置示例（{"widgetWidth": 160}）
 tests/NetworkSpeed.Tests/         可执行测试（无测试框架依赖）+ 预览渲染
 eng/
   NotchPeninsula.Ref/             从 NotchPeninsula v2.3.6 提取的编译期 API 引用源码（Apache-2.0）
@@ -144,7 +162,7 @@ dotnet run --project .\tests\NetworkSpeed.Tests\NetworkSpeed.Tests.csproj -c Rel
 
 ## 测试结果
 
-最近一次本机运行：**11 项测试全部通过**。
+最近一次本机运行：**13 项测试全部通过**。
 
 ```text
 [PASS] SpeedFormatter units and boundaries
@@ -154,36 +172,39 @@ dotnet run --project .\tests\NetworkSpeed.Tests\NetworkSpeed.Tests.csproj -c Rel
 [PASS] Monitor elapsed time and counter reset
 [PASS] Monitor adapter add/remove and reader failure
 [PASS] Panel layout, hit testing and wheel
+[PASS] Widget config defaults, parsing and hot reload
+[PASS] Widget fixed width and clipping invariants
 [PASS] Widget layout and drawing smoke
 [PASS] Plugin entry point, 1s timer tick, click-to-expand and close
 [PASS] Real Windows interface table and live 1s sample
 [PASS] Render PNG previews
-Tests: 11 passed, 0 failed
+Tests: 13 passed, 0 failed
 ```
 
-其中真实采样探针在本机读到 106 行原始网卡记录、筛选出 3 个适配器，并得到例如 `down 1.3 KB/s, up 2.8 KB/s` 的实时值（随网络活动变化）。测试还覆盖：
+真实采样探针跟随系统当前网络状态：本机不同时间分别观测到 106 行原始记录 / 3 个适配器与 92 行原始记录 / 4 个适配器，实时速率例如 `down 383 B/s, up 419 B/s`（随网络活动变化）。测试还覆盖：
 
 - 速率格式化边界、单位进位与最多一位小数；
 - 过滤规则、重复过滤层去重、物理网卡优先排序；
 - 1 秒 / 非整秒采样、计数器回绕、网卡增删、读取失败时保留上一份快照；
 - 面板高度 156 / 312 / 470 / 480、5 行可视区、滚轮上限、动画矩形中的反向坐标命中；
+- 宽度配置默认值 160、范围夹取、非法 JSON 保留旧值、删除后恢复默认、配置文件热重载，以及刷新不触发重测；
+- 固定宽度不随速度内容变化、每列 65px（默认）、极端速率绘制不越过胶囊槽位（像素级检查）；
 - 入口类发现、`ScheduleRefresh(1s)` 间隔、点击展开、`×` 关闭、实例缓存与 `Dispose` 停止刷新；
 - 深 / 浅两套主题下组件与面板的离屏绘制。
 
 ## 真实宿主验证（NotchPeninsula v2.3.6）
 
-插件已安装到本机 `D:\下载\plugins\NetworkSpeedMonitor`，并在获授权后重启宿主完成实际验证：
+插件已安装到本机 `D:\下载\plugins\NetworkSpeedMonitor`，v1.1.0 在 2026-12-30 17:36 重启宿主完成实际验证：
 
-- **加载成功**：宿主日志出现 `已加载 com.nps.networkspeed v1.0.0 (实时网速)`，随后是 `NetworkSpeedMonitor/NetworkSpeedMonitor.dll 加载耗时 125ms（2/4）`；显示顺序中追加了 `NetworkSpeedMonitor/NetworkSpeedMonitor.dll`。
-- **收起态进入布局**：日志有 `[插件行] com.nps.networkspeed.widget 放行 w=152 used=218.62 budget=1244.23`，实机截图 [host-collapsed.png](artifacts/host-collapsed.png) 中可见 `▼ 速率 ▲ 速率 ⌄`。
-- **每秒驱动 UI**：日志持续记录组件测宽 / 收窄（如 `提交 152 → 163`、`提交 163 → 171`、`提交 138 → 155`），说明 1 秒刷新在更新快照并触发布局重测。
-- **左键展开**：真实点击胶囊后，宿主日志记录 `[PluginHost] 已展开插件详情页: com.nps.networkspeed.widget`，窗口高度从 220 变为 357；实机截图 [host-expanded.png](artifacts/host-expanded.png) 显示 3 个适配器及各自的收 / 发速率、趋势图和总速率。
-- **列表实时刷新**：展开状态下连续三张截图的表头速率分别为 `▼ 2.1 KB/s / ▲ 750 B/s`、`▼ 1004 B/s / ▲ 256 B/s`、`▼ 68.1 KB/s / ▲ 8.2 KB/s`，无需重新展开。
-- **关闭按钮**：点击面板右上角 `×` 后，宿主日志记录 `[PluginHost] 已收起插件详情页`，窗口高度从 357 恢复到 220，重新显示收起态胶囊。
+- **加载成功**：宿主日志出现 `已加载 com.nps.networkspeed v1.1.0 (实时网速)` 与 `NetworkSpeedMonitor/NetworkSpeedMonitor.dll 加载耗时 125ms（2/4）`。
+- **固定宽度 & 去箭头**：日志显示 `[插件测宽] com.nps.networkspeed.widget 提交 0 → 160（本次测量 160）`、`[插件行] ... 放行 w=160 ...`；此后多次 1 秒刷新期间不再出现速度驱动的测宽记录。实机截图 [host-collapsed.png](artifacts/host-collapsed.png) 中可见 `▼ 速率 ▲ 速率`，末尾没有 `⌄`。
+- **配置热重载**：插件首次加载自动创建 `%LOCALAPPDATA%\NotchPeninsula\NetworkSpeedMonitor\config.json`（`widgetWidth: 160`）。将配置改为 `200` 后，日志记录 `提交 160 → 200（本次测量 200）`；恢复为 `160` 后 1 秒内记录 `提交 200 → 160（本次测量 160）`，全程无需重启宿主。
+- **左键展开**：真实点击胶囊后，日志记录 `[PluginHost] 已展开插件详情页: com.nps.networkspeed.widget`，窗口高度从 220 变为 436；实机截图 [host-expanded.png](artifacts/host-expanded.png) 显示 4 个当前可用适配器（验证时本机网络环境：`以太网 2`、`awdl0`、`nekodrop`、`vEthernet (Default Switch)`）及各自收 / 发速率、趋势图和总速率。展开状态下速率继续每秒变化（例如表头从 `1.7 KB/s / 3.2 KB/s` 变为 `18.1 KB/s / 4.1 KB/s`）。
+- **关闭按钮**：点击面板右上角 `×` 后，日志记录 `[PluginHost] 已收起插件详情页`，窗口高度从 436 恢复到 220，重新显示收起态胶囊。
 
-相关证据保存在 [host-runtime.log](artifacts/host-runtime.log)（宿主 `app.log` 摘录）、[host-expanded-full.png](artifacts/host-expanded-full.png) 与 [host-collapsed-full.png](artifacts/host-collapsed-full.png)（窗口原始截图）。真实宿主当前保持运行，面板已收起，胶囊持续显示实时速率。
+相关证据保存在 [host-runtime.log](artifacts/host-runtime.log)（宿主 `app.log` 摘录）、[host-expanded-full.png](artifacts/host-expanded-full.png) 与 [host-collapsed-full.png](artifacts/host-collapsed-full.png)（窗口原始截图）。真实宿主当前保持运行，面板已收起，胶囊持续以固定 160px 宽度显示实时速率。
 
-说明：宿主里的运行环境是参考图中的三块网卡（`WLAN 2`、`以太网 2`、`vEthernet (Default Switch)`）；超过 5 个网卡的滚动布局与鼠标悬停高亮由单元测试和离屏预览覆盖，本机当前没有足够的可用网卡在宿主中现场滚动验证。
+说明：本机网络环境会随 WLAN / TAP / 虚拟网卡启停变化（初次验证为 3 个可用适配器，v1.1.0 验证时为 4 个）；超过 5 个网卡的滚动布局与鼠标悬停高亮仍由单元测试和离屏预览覆盖，本机当前没有足够的可用网卡在宿主中现场滚动验证。
 
 ## 已知限制
 

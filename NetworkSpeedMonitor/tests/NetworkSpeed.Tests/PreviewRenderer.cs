@@ -32,6 +32,7 @@ internal static class PreviewRenderer
         RenderPanel(demo, LightTheme, Path.Combine(outputDirectory, "panel-light.png"), 0);
         RenderWidget(demo, DarkTheme, Path.Combine(outputDirectory, "widget-dark.png"));
         RenderWidget(demo, LightTheme, Path.Combine(outputDirectory, "widget-light.png"));
+        RenderWidget(BuildExtremeSnapshot(), DarkTheme, Path.Combine(outputDirectory, "widget-clipped-dark.png"));
 
         NetworkSnapshot overflow = BuildOverflowSnapshot();
         RenderPanel(overflow, DarkTheme, Path.Combine(outputDirectory, "panel-overflow-dark.png"), 2);
@@ -94,6 +95,19 @@ internal static class PreviewRenderer
         };
 
         return BuildSnapshot(adapters.ToArray());
+    }
+
+    internal static NetworkSnapshot BuildExtremeSnapshot()
+    {
+        const float extremeRate = 999.9f * 1024f * 1024f;
+        var receive = new float[NetworkSnapshot.HistoryLength];
+        var send = new float[NetworkSnapshot.HistoryLength];
+        Array.Fill(receive, extremeRate);
+        Array.Fill(send, extremeRate);
+        var adapter = new AdapterSnapshot(
+            0xEEEE, "WLAN 2", "Intel(R) Wi-Fi 6E AX210 160MHz", true,
+            extremeRate, extremeRate, receive, send);
+        return new NetworkSnapshot(new[] { adapter }, extremeRate, extremeRate);
     }
 
     private static NetworkSnapshot BuildSnapshot(AdapterSnapshot[] adapters)
@@ -196,7 +210,7 @@ internal static class PreviewRenderer
     {
         var source = new TestSource { Current = snapshot };
         var host = new PreviewHost();
-        var widget = new NetworkSpeedWidget(source, host);
+        var widget = new NetworkSpeedWidget(source, host, new FixedWidgetConfig(WidgetConfig.DefaultWidgetWidth));
         Box? layout = widget.Layout(34f);
         float slotWidth = WidgetKit.Measure(layout, WidgetKit.AutoPadX);
         float pillWidth = slotWidth + 32f;

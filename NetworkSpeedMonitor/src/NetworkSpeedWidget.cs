@@ -4,26 +4,29 @@ using SkiaSharp;
 namespace NetworkSpeedMonitor;
 
 /// <summary>
-/// Collapsed widget: two live totals in a compact row. Clicking the row asks the host to
-/// toggle this widget's detail page, whose list shows every adapter separately.
+/// Collapsed widget: two live totals in a fixed-width row. Down and up each own a fixed
+/// text column; content that is wider than its column is clipped. Speed refresh never
+/// changes the layout width, so the host island keeps a constant width.
 /// </summary>
 internal sealed class NetworkSpeedWidget : IAutoWidthWidget
 {
     private const float FontSize = 12.5f;
     private const float ArrowWidth = 7f;
     private const float ArrowHeight = 8f;
-    private const float ChevronWidth = 7f;
-    private const float ChevronHeight = 3.4f;
-    private const float DownUpGap = 8f;
-    private const float ChevronGap = 4f;
+    private const float ArrowGap = 3f;
+    private const float ColumnGap = 8f;
+    private const float WidthOverhead = 4f; // WidgetKit adds 2px safety + 2 * AutoPadX.
+    private const float TextBaselineOffset = 4.4f;
 
     private readonly INetworkSnapshotSource _source;
+    private readonly IWidgetConfig _config;
     private readonly IDetailPage _detailPage;
     private IPluginHost? _host;
 
-    public NetworkSpeedWidget(INetworkSnapshotSource source, IPluginHost host)
+    public NetworkSpeedWidget(INetworkSnapshotSource source, IPluginHost host, IWidgetConfig config)
     {
         _source = source ?? throw new ArgumentNullException(nameof(source));
+        _config = config ?? throw new ArgumentNullException(nameof(config));
         _host = host;
         _detailPage = new NetworkSpeedDetailPage(source, CloseDetailPage);
     }
@@ -34,29 +37,21 @@ internal sealed class NetworkSpeedWidget : IAutoWidthWidget
 
     public IDetailPage? DetailPage => _detailPage;
 
-    public bool WidthVaries => true;
+    // The configured width changes only when the config file changes and the plugin
+    // explicitly invalidates layout; it must not be quantized / animated by text updates.
+    public bool WidthVaries => false;
 
     public Box? Layout(float availableHeight)
     {
-        NetworkSnapshot snapshot = _source.Current;
-        string down = SpeedFormatter.Format(snapshot.ReceiveBytesPerSecond);
-        string up = SpeedFormatter.Format(snapshot.SendBytesPerSecond);
-
-        return WidgetKit.Row(
-            WidgetKit.Icon(ArrowWidth),
-            WidgetKit.Gap(3f),
-            WidgetKit.Text(down, FontSize, TextWeight.SemiBold),
-            WidgetKit.Gap(DownUpGap),
-            WidgetKit.Icon(ArrowWidth),
-            WidgetKit.Gap(3f),
-            WidgetKit.Text(up, FontSize, TextWeight.SemiBold),
-            WidgetKit.Gap(ChevronGap),
-            WidgetKit.Icon(ChevronWidth));
+        // WidgetKit.Measure(Icon(w)) == ceil(w) + 2 (safety) + 2 * AutoPadX.
+        // Subtracting that fixed overhead makes the host slot exactly _config.WidgetWidth.
+        float innerWidth = Math.Max(1f, _config.WidgetWidth - WidthOverhead);
+        return WidgetKit.Icon(innerWidth);
     }
 
     public void Draw(SKCanvas canvas, SKRect rect, WidgetFrame frame)
     {
-        if (frame.Alpha == 0) return;
+        if (frame.Alpha == 0 || rect.Width <= 0f || rect.Height <= 0f) return;
 
         NetworkSnapshot snapshot = _source.Current;
         string down = SpeedFormatter.Format(snapshot.ReceiveBytesPerSecond);
@@ -65,8 +60,8 @@ internal sealed class NetworkSpeedWidget : IAutoWidthWidget
 
         SKRect content = WidgetKit.ContentRect(rect);
         float centerY = rect.MidY + frame.TextOffsetY;
-        float baseline = centerY + 4.4f;
-        float x = content.Left;
+        float baseline = centerY + TextBaselineOffset;
+        float textColumnWidth = TextColumnWidth(content.Width);
 
         using var fill = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Fill };
         using var text = new SKPaint
@@ -78,37 +73,66 @@ internal sealed class NetworkSpeedWidget : IAutoWidthWidget
             Color = palette.Primary,
         };
 
-        GraphicsHelpers.DrawArrow(canvas, fill, x + ArrowWidth * 0.5f, centerY,
-            ArrowWidth, ArrowHeight, true, palette.DownColor);
-        x += ArrowWidth + 3f;
-        PluginTone.DrawText(canvas, frame.Theme, down, x, baseline, text);
-        x += text.MeasureText(down) + DownUpGap;
-
-        GraphicsHelpers.DrawArrow(canvas, fill, x + ArrowWidth * 0.5f, centerY,
-            ArrowWidth, ArrowHeight, false, palette.UpColor);
-        x += ArrowWidth + 3f;
-        text.Color = palette.Primary;
-        PluginTone.DrawText(canvas, frame.Theme, up, x, baseline, text);
-        x += text.MeasureText(up) + ChevronGap;
-
-        using var line = new SKPaint
+        canvas.Save();
+        try
         {
-            IsAntialias = true,
-            Style = SKPaintStyle.Stroke,
-            StrokeWidth = 1.35f,
-            StrokeCap = SKStrokeCap.Round,
-            StrokeJoin = SKStrokeJoin.Round,
-            Color = PluginTone.ColorFor(
-                canvas,
-                new SKRect(x, centerY - ChevronHeight, x + ChevronWidth, centerY + ChevronHeight),
-                frame.IsHovered ? palette.Primary : palette.Secondary,
-                sub: !frame.IsHovered),
-        };
-        using var chevron = new SKPath();
-        chevron.MoveTo(x, centerY - ChevronHeight * 0.42f);
-        chevron.LineTo(x + ChevronWidth * 0.5f, centerY + ChevronHeight * 0.48f);
-        chevron.LineTo(x + ChevronWidth, centerY - ChevronHeight * 0.42f);
-        canvas.DrawPath(chevron, line);
+            // Hard guarantee: nothing drawn by this widget can leave its slot.
+            canvas.ClipRect(new SKRect(rect.Left, rect.Top, rect.Right, rect.Bottom));
+
+            float x = content.Left;
+            DrawColumn(canvas, fill, text, frame, palette, down: true, down,
+                x, centerY, baseline, textColumnWidth, rect.Top, rect.Bottom);
+            x += ArrowWidth + ArrowGap + textColumnWidth + ColumnGap;
+            DrawColumn(canvas, fill, text, frame, palette, down: false, up,
+                x, centerY, baseline, textColumnWidth, rect.Top, rect.Bottom);
+        }
+        finally
+        {
+            canvas.Restore();
+        }
+    }
+
+    internal static float TextColumnWidth(float contentWidth)
+    {
+        float available = contentWidth - 2f * (ArrowWidth + ArrowGap) - ColumnGap;
+        return available > 0f ? MathF.Floor(available * 0.5f) : 0f;
+    }
+
+    private static void DrawColumn(
+        SKCanvas canvas,
+        SKPaint fill,
+        SKPaint text,
+        WidgetFrame frame,
+        ThemePalette palette,
+        bool down,
+        string value,
+        float columnLeft,
+        float centerY,
+        float baseline,
+        float textColumnWidth,
+        float clipTop,
+        float clipBottom)
+    {
+        SKColor color = down ? palette.DownColor : palette.UpColor;
+        GraphicsHelpers.DrawArrow(canvas, fill, columnLeft + ArrowWidth * 0.5f, centerY,
+            ArrowWidth, ArrowHeight, down, color);
+
+        if (textColumnWidth <= 0f) return;
+
+        float textLeft = columnLeft + ArrowWidth + ArrowGap;
+        canvas.Save();
+        try
+        {
+            // Fixed text width; a long value is simply cut at the column edge (no ellipsis,
+            // no push of the following column, no change to the island width).
+            canvas.ClipRect(new SKRect(textLeft, clipTop, textLeft + textColumnWidth, clipBottom));
+            text.Color = palette.Primary;
+            PluginTone.DrawText(canvas, frame.Theme, value, textLeft, baseline, text);
+        }
+        finally
+        {
+            canvas.Restore();
+        }
     }
 
     public WidgetHit HitTest(float x, float y, SKRect rect)

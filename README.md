@@ -6,7 +6,7 @@
 
 | 插件目录 | 功能 | 文档 | 发布包 |
 |---|---|---|---|
-| [NetworkSpeedMonitor](NetworkSpeedMonitor/) | 实时网速：灵动岛显示总上下行速率，点击展开后查看各网络适配器的名称、收发速率与 30 秒趋势 | [README](NetworkSpeedMonitor/README.md) | [zip](NetworkSpeedMonitor/dist/NetworkSpeedMonitor-1.0.0.zip) |
+| [NetworkSpeedMonitor](NetworkSpeedMonitor/) | 实时网速：灵动岛显示总上下行速率，点击展开后查看各网络适配器的名称、收发速率与 30 秒趋势 | [README](NetworkSpeedMonitor/README.md) | [zip](NetworkSpeedMonitor/dist/NetworkSpeedMonitor-1.1.0.zip) |
 
 ![NetworkSpeedMonitor 效果预览](NetworkSpeedMonitor/artifacts/overview-dark.png)
 
@@ -18,10 +18,11 @@
 
 ## 当前插件：NetworkSpeedMonitor
 
-- 收起态显示总下行 / 总上行速率，**每秒自动刷新**；左键点击展开网卡列表。
+- 收起态显示总下行 / 总上行速率，**每秒自动刷新**；固定显示宽度、无末尾箭头，速度文字变化不会改变灵动岛宽度；左键点击展开网卡列表。
+- 收起态总宽度默认 **160px**，可在 `%LOCALAPPDATA%\NotchPeninsula\NetworkSpeedMonitor\config.json` 的 `widgetWidth` 中修改（范围 96–400），保存后约 1 秒内生效；超出列宽的数字或单位直接裁剪隐藏。
 - 每项显示适配器友好名称、硬件描述、`收` / `发` 实时速率，以及最近 30 秒趋势图。
 - 使用 `GetIfTable2` 的 64 位计数器和实际耗时差分计算速率；物理网卡优先、虚拟网卡在后，超过 5 项支持滚轮滚动。
 - 兼容 NotchPeninsula v2.3.6，支持深 / 浅主题，透明度和文字颜色跟随宿主。
-- 已在真实 NotchPeninsula v2.3.6 中验证加载、每秒刷新、点击展开和关闭；自动化测试 11/11 通过。
+- 已在真实 NotchPeninsula v2.3.6 中验证加载、固定宽度、配置热重载（160 → 200 → 160）、每秒刷新、点击展开和关闭；自动化测试 13/13 通过。
 
-安装：把 `NetworkSpeedMonitor/dist/NetworkSpeedMonitor/` 整个文件夹复制到 NotchPeninsula.exe 同级的 `plugins\` 目录后重启宿主，或在「我的插件」中导入 [发布包](NetworkSpeedMonitor/dist/NetworkSpeedMonitor-1.0.0.zip)。详细说明见 [NetworkSpeedMonitor/README.md](NetworkSpeedMonitor/README.md)。
+安装：把 `NetworkSpeedMonitor/dist/NetworkSpeedMonitor/` 整个文件夹复制到 NotchPeninsula.exe 同级的 `plugins\` 目录后重启宿主，或在「我的插件」中导入 [发布包](NetworkSpeedMonitor/dist/NetworkSpeedMonitor-1.1.0.zip)。详细说明见 [NetworkSpeedMonitor/README.md](NetworkSpeedMonitor/README.md)。

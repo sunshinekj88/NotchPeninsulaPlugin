@@ -28,6 +28,8 @@ internal static class Program
         Run("Monitor elapsed time and counter reset", TestMonitorElapsedAndReset);
         Run("Monitor adapter add/remove and reader failure", TestMonitorMembershipAndErrors);
         Run("Panel layout, hit testing and wheel", TestPanelLayoutAndInteractions);
+        Run("Widget config defaults, parsing and hot reload", TestWidgetConfig);
+        Run("Widget fixed width and clipping invariants", TestFixedWidthWidget);
         Run("Widget layout and drawing smoke", TestWidgetSmoke);
         Run("Plugin entry point, 1s timer tick, click-to-expand and close", TestPluginIntegration);
 
@@ -372,17 +374,142 @@ internal static class Program
         AssertEqual(0, page.ScrollRow);
     }
 
+    private static void TestWidgetConfig()
+    {
+        AssertEqual(160f, WidgetConfig.DefaultWidgetWidth);
+        AssertEqual(96f, WidgetConfig.MinWidgetWidth);
+        AssertEqual(400f, WidgetConfig.MaxWidgetWidth);
+
+        AssertTrue(WidgetConfig.TryParse(WidgetConfig.CreateDefaultJson(), out float width));
+        AssertEqual(160f, width);
+        AssertTrue(WidgetConfig.TryParse("{ \"widgetWidth\": 200, }", out width), "trailing comma tolerated");
+        AssertEqual(200f, width);
+        AssertTrue(WidgetConfig.TryParse("{ // comment\n \"widgetWidth\": 10 }", out width), "comment tolerated");
+        AssertEqual(96f, width, "lower clamp");
+        AssertTrue(WidgetConfig.TryParse("{ \"widgetWidth\": 9999 }", out width), "upper clamp");
+        AssertEqual(400f, width);
+        AssertTrue(WidgetConfig.TryParse("{ \"widgetWidth\": 157.6 }", out width));
+        AssertEqual(158f, width, "width is rounded to whole logical pixels");
+
+        AssertTrue(!WidgetConfig.TryParse("{", out _), "malformed JSON is rejected");
+        AssertTrue(!WidgetConfig.TryParse("[]", out _), "non-object JSON is rejected");
+        AssertTrue(!WidgetConfig.TryParse("{ \"other\": 1 }", out _), "missing key is rejected");
+        AssertTrue(!WidgetConfig.TryParse("{ \"widgetWidth\": \"wide\" }", out _), "non-number is rejected");
+        AssertEqual(160f, WidgetConfig.NormalizeWidth(float.NaN));
+        AssertEqual(160f, WidgetConfig.NormalizeWidth(float.PositiveInfinity));
+        AssertEqual(96f, WidgetConfig.NormalizeWidth(-20f));
+        AssertEqual(400f, WidgetConfig.NormalizeWidth(9999f));
+
+        string tempDirectory = Path.Combine(Path.GetTempPath(), "NetworkSpeedMonitor.Tests", Guid.NewGuid().ToString("N"));
+        string configPath = Path.Combine(tempDirectory, "config.json");
+        try
+        {
+            var store = new WidgetConfigStore(configPath);
+            AssertTrue(File.Exists(configPath), "default config file is auto-created");
+            AssertTrue(File.ReadAllText(configPath).Contains("\"widgetWidth\"", StringComparison.Ordinal));
+            AssertEqual(160f, store.WidgetWidth);
+            AssertTrue(!store.RefreshIfChanged(), "unchanged config does not trigger layout");
+
+            File.WriteAllText(configPath, "{ \"widgetWidth\": 210 }");
+            AssertTrue(store.RefreshIfChanged(), "width edit is detected");
+            AssertEqual(210f, store.WidgetWidth);
+            AssertTrue(!store.RefreshIfChanged(), "same edit is not reported twice");
+
+            File.WriteAllText(configPath, "{ \"widgetWidth\": 210 }");
+            AssertTrue(!store.RefreshIfChanged());
+            File.WriteAllText(configPath, "{ \"widgetWidth\": 9999 }");
+            AssertTrue(store.RefreshIfChanged());
+            AssertEqual(400f, store.WidgetWidth, "config store clamps");
+
+            File.WriteAllText(configPath, "this is not json");
+            AssertTrue(!store.RefreshIfChanged(), "invalid edit keeps the previous width");
+            AssertEqual(400f, store.WidgetWidth);
+
+            File.Delete(configPath);
+            AssertTrue(store.RefreshIfChanged(), "deleted config is recreated with the default");
+            AssertEqual(160f, store.WidgetWidth);
+            AssertTrue(File.Exists(configPath), "default config is recreated");
+            AssertTrue(!store.RefreshIfChanged());
+        }
+        finally
+        {
+            if (Directory.Exists(tempDirectory)) Directory.Delete(tempDirectory, recursive: true);
+        }
+    }
+
+    private static void TestFixedWidthWidget()
+    {
+        var source = new TestSource { Current = PreviewRenderer.BuildDemoSnapshot() };
+        var host = new PreviewHost();
+        var widget = new NetworkSpeedWidget(source, host, new FixedWidgetConfig(160f));
+        AssertTrue(!widget.WidthVaries, "fixed-width widget must not opt into varying-width re-layout");
+
+        float WidthFor(NetworkSnapshot snapshot)
+        {
+            source.Current = snapshot;
+            return WidgetKit.Measure(widget.Layout(34f), WidgetKit.AutoPadX);
+        }
+
+        AssertClose(160d, WidthFor(PreviewRenderer.BuildDemoSnapshot()), 0.001d, "default width");
+        AssertClose(160d, WidthFor(NetworkSnapshot.Empty), 0.001d, "empty data keeps width");
+        AssertClose(160d, WidthFor(PreviewRenderer.BuildExtremeSnapshot()), 0.001d, "extreme speeds keep width");
+
+        var wide = new NetworkSpeedWidget(source, host, new FixedWidgetConfig(240f));
+        AssertClose(240d, WidgetKit.Measure(wide.Layout(34f), WidgetKit.AutoPadX), 0.001d);
+        var narrow = new NetworkSpeedWidget(source, host, new FixedWidgetConfig(20f));
+        AssertClose(96d, WidgetKit.Measure(narrow.Layout(34f), WidgetKit.AutoPadX), 0.001d, "minimum width");
+        var huge = new NetworkSpeedWidget(source, host, new FixedWidgetConfig(9999f));
+        AssertClose(400d, WidgetKit.Measure(huge.Layout(34f), WidgetKit.AutoPadX), 0.001d, "maximum width");
+
+        // Geometry used by Draw: 158px of content area for the default 160px slot.
+        AssertClose(65d, NetworkSpeedWidget.TextColumnWidth(158f), 0.001d);
+        AssertClose(65d, NetworkSpeedWidget.TextColumnWidth(159f), 0.001d, "floor leaves sub-pixel remainder hidden");
+        AssertClose(0d, NetworkSpeedWidget.TextColumnWidth(10f), 0.001d);
+
+        // Rendering extreme values must stay inside the widget rect. Pixels to the right
+        // of the slot (inside the same bitmap) must remain untouched background.
+        source.Current = PreviewRenderer.BuildExtremeSnapshot();
+        using var bitmap = new SKBitmap(260, 44, SKColorType.Rgba8888, SKAlphaType.Premul);
+        using var canvas = new SKCanvas(bitmap);
+        var background = new SKColor(10, 11, 14);
+        canvas.Clear(background);
+        var rect = new SKRect(10f, 5f, 170f, 39f);
+        widget.Draw(canvas, rect, new WidgetFrame(PreviewRenderer.DarkTheme, 255, 0f, null, false));
+        for (int y = 0; y < bitmap.Height; y++)
+        {
+            for (int x = 172; x < bitmap.Width; x++)
+            {
+                if (bitmap.GetPixel(x, y) != background)
+                    throw new InvalidOperationException($"widget drew outside its fixed slot at pixel ({x},{y})");
+            }
+        }
+
+        // Same fixed slot with a narrow configured width: the widget must still never overdraw.
+        var smallWidget = new NetworkSpeedWidget(source, host, new FixedWidgetConfig(96f));
+        canvas.Clear(background);
+        var smallRect = new SKRect(10f, 5f, 106f, 39f);
+        smallWidget.Draw(canvas, smallRect, new WidgetFrame(PreviewRenderer.DarkTheme, 255, 0f, null, false));
+        for (int y = 0; y < bitmap.Height; y++)
+        {
+            for (int x = 108; x < bitmap.Width; x++)
+            {
+                if (bitmap.GetPixel(x, y) != background)
+                    throw new InvalidOperationException($"narrow widget drew outside its fixed slot at pixel ({x},{y})");
+            }
+        }
+    }
+
     private static void TestWidgetSmoke()
     {
         var source = new TestSource { Current = PreviewRenderer.BuildDemoSnapshot() };
-        var widget = new NetworkSpeedWidget(source, new PreviewHost());
+        var widget = new NetworkSpeedWidget(source, new PreviewHost(), new FixedWidgetConfig(160f));
         AssertEqual(NetworkSpeedInfo.WidgetId, widget.Id);
         AssertTrue(widget.DetailPage != null);
-        AssertTrue(widget.WidthVaries);
+        AssertTrue(!widget.WidthVaries);
 
         Box? layout = widget.Layout(34f);
         float width = WidgetKit.Measure(layout, WidgetKit.AutoPadX);
-        AssertTrue(width > 60f && width < 250f, "reasonable compact widget width, got " + width);
+        AssertClose(160d, width, 0.001d, "default slot width is exactly the configured width");
 
         using var bitmap = new SKBitmap(320, 44, SKColorType.Rgba8888, SKAlphaType.Premul);
         using var canvas = new SKCanvas(bitmap);
@@ -394,7 +521,8 @@ internal static class Program
         AssertTrue(!widget.HitTest(-1f, 10f, rect).IsHit);
 
         source.Current = NetworkSnapshot.Empty;
-        AssertTrue(WidgetKit.Measure(widget.Layout(34f), WidgetKit.AutoPadX) > 40f, "empty snapshot still renders zeros");
+        AssertClose(160d, WidgetKit.Measure(widget.Layout(34f), WidgetKit.AutoPadX), 0.001d,
+            "empty snapshot keeps the same fixed width");
     }
 
     private static void TestRenderPreviews()
@@ -404,6 +532,7 @@ internal static class Program
         string[] expected =
         {
             "panel-dark.png", "panel-light.png", "widget-dark.png", "widget-light.png",
+            "widget-clipped-dark.png",
             "panel-overflow-dark.png", "panel-overflow-light.png",
         };
         foreach (string name in expected)
@@ -423,59 +552,83 @@ internal static class Program
                                      && !type.IsAbstract
                                      && type.GetConstructor(Type.EmptyTypes) != null);
         AssertTrue(entryType != null, "assembly must expose exactly one public parameterless INotchPlugin");
+        AssertTrue(entryType!.GetConstructor(Type.EmptyTypes) != null, "host needs a public parameterless entry constructor");
 
-        var plugin = (INotchPlugin)Activator.CreateInstance(entryType!)!;
-        AssertEqual(NetworkSpeedInfo.PluginId, plugin.Id);
-        AssertEqual("1.0.0", plugin.Version);
-        AssertTrue(!string.IsNullOrWhiteSpace(plugin.DisplayName));
-
-        var host = new PreviewHost();
-        plugin.Initialize(host);
-        AssertTrue(host.Widget != null, "Initialize must register a widget");
-        AssertTrue(host.Widget is IAutoWidthWidget, "collapsed widget uses AutoWidth");
-        AssertEqual(NetworkSpeedInfo.WidgetId, host.Widget!.Id);
-        AssertEqual(TimeSpan.FromSeconds(1), host.RefreshInterval!.Value, "refresh interval must be 1 second");
-        AssertTrue(host.Widget.DetailPage != null, "widget must expose a detail page");
-
-        Thread.Sleep(1100);
-        host.FireRefresh();
-        Box? layout = ((IAutoWidthWidget)host.Widget).Layout(34f);
-        AssertTrue(WidgetKit.Measure(layout, WidgetKit.AutoPadX) > 40f, "widget lays out after refresh");
-
-        // Clicking the collapsed row opens the list through the host's toggle entry point.
-        WidgetHit openHit = host.Widget.HitTest(10f, 10f, new SKRect(0f, 0f, 140f, 34f));
-        AssertTrue(openHit.IsHit && openHit.Action == "open");
-        host.Widget.OnLeftClick(openHit.Action, 10f, 10f);
-        AssertEqual(NetworkSpeedInfo.WidgetId, host.ActiveDetailWidgetId);
-        AssertTrue(host.ActiveDetailPage != null);
-        AssertTrue(ReferenceEquals(host.ActiveDetailPage, host.Widget.DetailPage), "detail page instance is cached");
-
-        // The expanded list draws with the real adapter snapshot and closes from its × button.
-        IDetailPage detail = host.ActiveDetailPage!;
-        float detailWidth = detail.MeasureWidth();
-        float detailHeight = detail.MeasureHeight();
-        AssertTrue(detailWidth >= 180f && detailWidth <= 1000f);
-        AssertTrue(detailHeight >= 48f && detailHeight <= 480f);
-        var detailRect = new SKRect(0f, 0f, detailWidth, detailHeight);
-        using (var bitmap = new SKBitmap((int)detailWidth, (int)detailHeight, SKColorType.Rgba8888, SKAlphaType.Premul))
-        using (var canvas = new SKCanvas(bitmap))
+        string tempDirectory = Path.Combine(Path.GetTempPath(), "NetworkSpeedMonitor.Tests", Guid.NewGuid().ToString("N"));
+        string configPath = Path.Combine(tempDirectory, "config.json");
+        try
         {
-            detail.Draw(canvas, detailRect, new WidgetFrame(PreviewRenderer.DarkTheme, 255, 0f, null, true));
-            WidgetHit closeHit = detail.HitTest(PanelLayout.CloseButtonRect().MidX,
-                PanelLayout.CloseButtonRect().MidY, detailRect);
-            AssertTrue(closeHit.IsHit && closeHit.Action == "close");
-            detail.OnAction(closeHit.Action, PanelLayout.CloseButtonRect().MidX, PanelLayout.CloseButtonRect().MidY);
+            var config = new WidgetConfigStore(configPath);
+            var plugin = new NetworkSpeedPlugin(config);
+            AssertEqual(NetworkSpeedInfo.PluginId, plugin.Id);
+            AssertEqual("1.1.0", plugin.Version);
+            AssertTrue(!string.IsNullOrWhiteSpace(plugin.DisplayName));
+
+            var host = new PreviewHost();
+            plugin.Initialize(host);
+            AssertTrue(File.Exists(configPath), "Initialize creates the default config file");
+            AssertTrue(host.Widget != null, "Initialize must register a widget");
+            AssertTrue(host.Widget is IAutoWidthWidget, "collapsed widget uses AutoWidth");
+            AssertEqual(NetworkSpeedInfo.WidgetId, host.Widget!.Id);
+            AssertEqual(TimeSpan.FromSeconds(1), host.RefreshInterval!.Value, "refresh interval must be 1 second");
+            AssertTrue(host.Widget.DetailPage != null, "widget must expose a detail page");
+            AssertEqual(0, host.LayoutInvalidations);
+
+            float WidgetWidth() => WidgetKit.Measure(((IAutoWidthWidget)host.Widget).Layout(34f), WidgetKit.AutoPadX);
+            AssertClose(160d, WidgetWidth(), 0.001d, "default fixed width from config");
+
+            Thread.Sleep(1100);
+            host.FireRefresh();
+            AssertEqual(0, host.LayoutInvalidations, "speed refresh must not request a width re-measure");
+            AssertClose(160d, WidgetWidth(), 0.001d);
+
+            // Only a real config change invalidates the layout.
+            File.WriteAllText(configPath, "{ \"widgetWidth\": 200 }");
+            host.FireRefresh();
+            AssertEqual(1, host.LayoutInvalidations, "config edit invalidates layout once");
+            AssertClose(200d, WidgetWidth(), 0.001d, "new configured width");
+            host.FireRefresh();
+            AssertEqual(1, host.LayoutInvalidations, "unchanged config must not invalidate again");
+
+            // Clicking the collapsed row opens the list through the host's toggle entry point.
+            WidgetHit openHit = host.Widget.HitTest(10f, 10f, new SKRect(0f, 0f, 200f, 34f));
+            AssertTrue(openHit.IsHit && openHit.Action == "open");
+            host.Widget.OnLeftClick(openHit.Action, 10f, 10f);
+            AssertEqual(NetworkSpeedInfo.WidgetId, host.ActiveDetailWidgetId);
+            AssertTrue(host.ActiveDetailPage != null);
+            AssertTrue(ReferenceEquals(host.ActiveDetailPage, host.Widget.DetailPage), "detail page instance is cached");
+
+            // The expanded list draws with the real adapter snapshot and closes from its × button.
+            IDetailPage detail = host.ActiveDetailPage!;
+            float detailWidth = detail.MeasureWidth();
+            float detailHeight = detail.MeasureHeight();
+            AssertTrue(detailWidth >= 180f && detailWidth <= 1000f);
+            AssertTrue(detailHeight >= 48f && detailHeight <= 480f);
+            var detailRect = new SKRect(0f, 0f, detailWidth, detailHeight);
+            using (var bitmap = new SKBitmap((int)detailWidth, (int)detailHeight, SKColorType.Rgba8888, SKAlphaType.Premul))
+            using (var canvas = new SKCanvas(bitmap))
+            {
+                detail.Draw(canvas, detailRect, new WidgetFrame(PreviewRenderer.DarkTheme, 255, 0f, null, true));
+                WidgetHit closeHit = detail.HitTest(PanelLayout.CloseButtonRect().MidX,
+                    PanelLayout.CloseButtonRect().MidY, detailRect);
+                AssertTrue(closeHit.IsHit && closeHit.Action == "close");
+                detail.OnAction(closeHit.Action, PanelLayout.CloseButtonRect().MidX, PanelLayout.CloseButtonRect().MidY);
+            }
+            AssertTrue(host.ActiveDetailPage == null, "close action must close the host detail page");
+
+            // Second click opens again; a second toggle via the widget closes it.
+            host.Widget.OnLeftClick(openHit.Action, 10f, 10f);
+            AssertTrue(host.ActiveDetailPage != null);
+            host.Widget.OnLeftClick(openHit.Action, 10f, 10f);
+            AssertTrue(host.ActiveDetailPage == null);
+
+            plugin.Dispose();
+            AssertTrue(host.RefreshCallback == null, "Dispose must stop the scheduled refresh");
         }
-        AssertTrue(host.ActiveDetailPage == null, "close action must close the host detail page");
-
-        // Second click opens again; a second toggle via the widget closes it.
-        host.Widget.OnLeftClick(openHit.Action, 10f, 10f);
-        AssertTrue(host.ActiveDetailPage != null);
-        host.Widget.OnLeftClick(openHit.Action, 10f, 10f);
-        AssertTrue(host.ActiveDetailPage == null);
-
-        ((IDisposable)plugin).Dispose();
-        AssertTrue(host.RefreshCallback == null, "Dispose must stop the scheduled refresh");
+        finally
+        {
+            if (Directory.Exists(tempDirectory)) Directory.Delete(tempDirectory, recursive: true);
+        }
     }
 
     private static string FindProjectRoot()

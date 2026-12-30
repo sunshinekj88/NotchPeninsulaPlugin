@@ -1,49 +1,16 @@
-﻿[2026-12-30 15:36:14.406] [INFO] [PluginHost] 已收起插件详情页
-[2026-12-30 15:40:43.723] [INFO] [PluginHost] 已收起插件详情页
-[2026-12-30 15:41:03.029] [INFO] [PluginHost] 已收起插件详情页
-[2026-12-30 15:42:50.209] [INFO] [PluginHost] 已收起插件详情页
-[2026-12-30 15:44:18.262] [INFO] [PluginHost] 已收起插件详情页
-[2026-12-30 16:13:13.968] [INFO] [PluginHost] 已收起插件详情页
-[2026-12-30 16:14:01.312] [INFO] [PluginHost] 已收起插件详情页
-[2026-12-30 16:57:41.772] [INFO] [PluginManager] 已加载 com.nps.networkspeed v1.0.0 (实时网速)
-[2026-12-30 16:57:41.772] [INFO] [PluginManager] NetworkSpeedMonitor/NetworkSpeedMonitor.dll 加载耗时 125ms（2/4）
-[2026-12-30 16:57:41.776] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 0 → 108（本次测量 108）
-[2026-12-30 16:57:42.228] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 0 → 108（本次测量 108）
-[2026-12-30 16:57:42.324] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 0 → 108（本次测量 108）
-[2026-12-30 16:57:42.778] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 108 → 152（本次测量 152）
-[2026-12-30 16:57:43.308] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 0 → 152（本次测量 152）
-[2026-12-30 16:57:43.312] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 0 → 152（本次测量 152）
-[2026-12-30 16:57:46.775] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 152 → 163（本次测量 163）
-[2026-12-30 16:57:48.775] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 163 → 171（本次测量 171）
-[2026-12-30 16:57:50.775] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 159 → 171（本次测量 171）
-[2026-12-30 16:57:57.775] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 136 → 155（本次测量 155）
-[2026-12-30 16:58:00.775] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 147 → 151（本次测量 151）
-[2026-12-30 16:58:02.775] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 151 → 155（本次测量 155）
-[2026-12-30 16:58:05.776] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 132 → 143（本次测量 143）
-[2026-12-30 16:58:08.776] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 143 → 147（本次测量 147）
-[2026-12-30 16:58:11.776] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 131 → 155（本次测量 155）
-[2026-12-30 16:58:13.777] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 131 → 138（本次测量 138）
-[2026-12-30 16:58:14.781] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 138 → 147（本次测量 147）
-[2026-12-30 16:58:15.777] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 147 → 171（本次测量 171）
-[2026-12-30 16:58:20.777] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 144 → 155（本次测量 155）
-[2026-12-30 16:58:22.777] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 144 → 155（本次测量 155）
-[2026-12-30 16:58:25.777] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 143 → 144（本次测量 144）
-[2026-12-30 16:58:26.777] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 144 → 159（本次测量 159）
-[2026-12-30 16:58:28.777] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 151 → 155（本次测量 155）
-[2026-12-30 16:58:32.777] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 138 → 147（本次测量 147）
-[2026-12-30 16:58:33.777] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 147 → 159（本次测量 159）
-[2026-12-30 16:58:39.783] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 138 → 155（本次测量 155）
-[2026-12-30 16:58:40.775] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 155 → 159（本次测量 159）
-[2026-12-30 16:58:41.779] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 159 → 171（本次测量 171）
-[2026-12-30 16:58:43.923] [INFO] [PluginHost] 已展开插件详情页: com.nps.networkspeed.widget
-[2026-12-30 16:58:45.775] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 143 → 171（本次测量 171）
-[2026-12-30 16:58:49.775] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 144 → 155（本次测量 155）
-[2026-12-30 16:58:56.775] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 147 → 155（本次测量 155）
-[2026-12-30 16:58:58.775] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 146 → 155（本次测量 155）
-[2026-12-30 16:59:00.775] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 148 → 171（本次测量 171）
-[2026-12-30 16:59:03.775] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 148 → 159（本次测量 159）
-[2026-12-30 16:59:06.933] [INFO] [PluginHost] 已收起插件详情页
-[2026-12-30 16:59:08.775] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 123 → 163（本次测量 163）
-[2026-12-30 16:59:10.775] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 148 → 171（本次测量 171）
-[2026-12-30 16:59:13.775] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 155 → 163（本次测量 163）
-[2026-12-30 16:59:15.776] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 133 → 155（本次测量 155）
+[2026-12-30 17:36:24.414] [INFO] [PluginManager] 已加载 com.nps.networkspeed v1.1.0 (实时网速)
+[2026-12-30 17:36:24.414] [INFO] [PluginManager] NetworkSpeedMonitor/NetworkSpeedMonitor.dll 加载耗时 125ms（2/4）
+[2026-12-30 17:36:24.416] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 0 → 160（本次测量 160）
+[2026-12-30 17:36:24.416] [DEBUG] [插件行] com.nps.networkspeed.widget 放行 w=160 used=176 budget=1249.43
+[2026-12-30 17:36:24.822] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 0 → 160（本次测量 160）
+[2026-12-30 17:36:24.824] [DEBUG] [插件行] com.nps.networkspeed.widget 放行 w=160 used=176 budget=1249.43
+[2026-12-30 17:36:24.901] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 0 → 160（本次测量 160）
+[2026-12-30 17:36:24.901] [DEBUG] [插件行] com.nps.networkspeed.widget 放行 w=160 used=226.62 budget=1249.43
+[2026-12-30 17:36:25.763] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 0 → 160（本次测量 160）
+[2026-12-30 17:36:25.764] [DEBUG] [插件行] com.nps.networkspeed.widget 放行 w=160 used=226.62 budget=1249.43
+[2026-12-30 17:36:25.768] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 0 → 160（本次测量 160）
+[2026-12-30 17:36:25.768] [DEBUG] [插件行] com.nps.networkspeed.widget 放行 w=160 used=323.62 budget=1249.43
+[2026-12-30 17:37:00.416] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 160 → 200（本次测量 200）
+[2026-12-30 17:37:15.420] [DEBUG] [插件测宽] com.nps.networkspeed.widget 提交 200 → 160（本次测量 160）
+[2026-12-30 17:37:33.376] [INFO] [PluginHost] 已展开插件详情页: com.nps.networkspeed.widget
+[2026-12-30 17:37:49.919] [INFO] [PluginHost] 已收起插件详情页
