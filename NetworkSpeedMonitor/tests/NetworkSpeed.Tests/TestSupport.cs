@@ -17,6 +17,11 @@ internal sealed class PreviewHost : IPluginHost
     public TimeSpan? RefreshInterval { get; private set; }
     public Action? RefreshCallback { get; private set; }
     public int LayoutInvalidations { get; private set; }
+    public ISettingsPage? RegisteredSettingsPage { get; private set; }
+    public int SettingsWriteCount { get; private set; }
+
+    private readonly Dictionary<string, string> _settings = new(StringComparer.Ordinal);
+    private Action? _settingsChanged;
 
     public void RegisterWidget(IWidget widget)
     {
@@ -25,13 +30,25 @@ internal sealed class PreviewHost : IPluginHost
     }
 
     public void RegisterSecondaryWidget(ISecondaryWidget widget) { }
-    public void RegisterSettingsPage(ISettingsPage page) { }
+    public void RegisterSettingsPage(ISettingsPage page) => RegisteredSettingsPage = page;
     public IDisposable RegisterLiveWindow(ILiveWindow window) => throw new NotSupportedException();
     public RenderTheme CurrentTheme => PreviewRenderer.DarkTheme;
     public void PostReminder(ReminderData reminder) { }
-    public string GetSetting(string key, string fallback) => fallback;
-    public void SetSetting(string key, string value) { }
-    public event Action? SettingsChanged { add { } remove { } }
+    public string GetSetting(string key, string fallback)
+        => _settings.TryGetValue(key, out string? value) ? value : fallback;
+
+    public void SetSetting(string key, string value)
+    {
+        _settings[key] = value;
+        SettingsWriteCount++;
+        _settingsChanged?.Invoke();
+    }
+
+    public event Action? SettingsChanged
+    {
+        add => _settingsChanged += value;
+        remove => _settingsChanged -= value;
+    }
 
     public IDisposable ScheduleRefresh(TimeSpan interval, Action callback)
     {

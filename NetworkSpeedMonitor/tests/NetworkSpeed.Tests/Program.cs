@@ -399,6 +399,14 @@ internal static class Program
         AssertEqual(160f, WidgetConfig.NormalizeWidth(float.PositiveInfinity));
         AssertEqual(96f, WidgetConfig.NormalizeWidth(-20f));
         AssertEqual(400f, WidgetConfig.NormalizeWidth(9999f));
+        AssertTrue(WidgetConfig.TryParseScalar("180", out width));
+        AssertEqual(180f, width);
+        AssertTrue(WidgetConfig.TryParseScalar(" 210.4 ", out width));
+        AssertEqual(210f, width, "scalar setting is rounded and clamped");
+        AssertTrue(WidgetConfig.TryParseScalar("9999", out width));
+        AssertEqual(400f, width, "scalar upper clamp");
+        AssertTrue(!WidgetConfig.TryParseScalar("wide", out _));
+        AssertTrue(!WidgetConfig.TryParseScalar("", out _));
 
         string tempDirectory = Path.Combine(Path.GetTempPath(), "NetworkSpeedMonitor.Tests", Guid.NewGuid().ToString("N"));
         string configPath = Path.Combine(tempDirectory, "config.json");
@@ -430,6 +438,14 @@ internal static class Program
             AssertEqual(160f, store.WidgetWidth);
             AssertTrue(File.Exists(configPath), "default config is recreated");
             AssertTrue(!store.RefreshIfChanged());
+
+            AssertTrue(store.SetWidth(220f), "width set from settings page updates the store");
+            AssertEqual(220f, store.WidgetWidth);
+            AssertTrue(File.ReadAllText(configPath).Contains("220", StringComparison.Ordinal), "SetWidth rewrites config.json");
+            AssertTrue(!store.RefreshIfChanged(), "own file write is not reported as an external change");
+            AssertTrue(!store.SetWidth(220f), "same width is not reported twice");
+            AssertTrue(store.SetWidth(9999f));
+            AssertEqual(400f, store.WidgetWidth);
         }
         finally
         {
@@ -561,12 +577,26 @@ internal static class Program
             var config = new WidgetConfigStore(configPath);
             var plugin = new NetworkSpeedPlugin(config);
             AssertEqual(NetworkSpeedInfo.PluginId, plugin.Id);
-            AssertEqual("1.1.0", plugin.Version);
+            AssertEqual("1.2.0", plugin.Version);
             AssertTrue(!string.IsNullOrWhiteSpace(plugin.DisplayName));
 
             var host = new PreviewHost();
             plugin.Initialize(host);
             AssertTrue(File.Exists(configPath), "Initialize creates the default config file");
+
+            // The settings hub discovers our injected declarative page and its width control.
+            AssertTrue(host.RegisteredSettingsPage != null, "Initialize must register an ISettingsPage");
+            AssertEqual("实时网速设置", host.RegisteredSettingsPage!.Title);
+            AssertEqual(1, host.RegisteredSettingsPage.Controls.Count, "page should expose the width control");
+            var widthControl = host.RegisteredSettingsPage.Controls[0] as NumberSetting;
+            AssertTrue(widthControl != null, "width control must be a NumberSetting");
+            AssertEqual("widgetWidth", widthControl!.Key);
+            AssertEqual(96f, widthControl.Min);
+            AssertEqual(400f, widthControl.Max);
+            AssertEqual(1f, widthControl.Step);
+            AssertEqual(160f, widthControl.Default);
+            AssertEqual("160", host.GetSetting("widgetWidth", ""), "default width mirrored to host settings");
+
             AssertTrue(host.Widget != null, "Initialize must register a widget");
             AssertTrue(host.Widget is IAutoWidthWidget, "collapsed widget uses AutoWidth");
             AssertEqual(NetworkSpeedInfo.WidgetId, host.Widget!.Id);
@@ -582,16 +612,34 @@ internal static class Program
             AssertEqual(0, host.LayoutInvalidations, "speed refresh must not request a width re-measure");
             AssertClose(160d, WidgetWidth(), 0.001d);
 
-            // Only a real config change invalidates the layout.
-            File.WriteAllText(configPath, "{ \"widgetWidth\": 200 }");
-            host.FireRefresh();
-            AssertEqual(1, host.LayoutInvalidations, "config edit invalidates layout once");
-            AssertClose(200d, WidgetWidth(), 0.001d, "new configured width");
+            // Settings hub path: registry setting -> plugin SettingsChanged -> config.json + widget.
+            host.SetSetting("widgetWidth", "210");
+            AssertEqual(1, host.LayoutInvalidations, "settings-hub edit invalidates layout once");
+            AssertClose(210d, WidgetWidth(), 0.001d, "settings-hub width");
+            AssertTrue(File.ReadAllText(configPath).Contains("210", StringComparison.Ordinal),
+                "settings-hub edit is written back to config.json");
             host.FireRefresh();
             AssertEqual(1, host.LayoutInvalidations, "unchanged config must not invalidate again");
 
+            // Hand-edited config.json path: file -> plugin refresh -> registry + widget.
+            File.WriteAllText(configPath, "{ \"widgetWidth\": 230 }");
+            host.FireRefresh();
+            AssertEqual(2, host.LayoutInvalidations, "JSON edit invalidates layout once");
+            AssertClose(230d, WidgetWidth(), 0.001d, "new configured width");
+            AssertEqual("230", host.GetSetting("widgetWidth", ""), "JSON edit mirrored to host settings");
+            host.FireRefresh();
+            AssertEqual(2, host.LayoutInvalidations, "second refresh without edits does not invalidate");
+
+            // Reset to the default through the same setting used by the settings hub.
+            host.SetSetting("widgetWidth", "160");
+            AssertEqual(3, host.LayoutInvalidations, "settings-hub reset invalidates layout once");
+            AssertClose(160d, WidgetWidth(), 0.001d);
+            AssertTrue(File.ReadAllText(configPath).Contains("160", StringComparison.Ordinal));
+            host.FireRefresh();
+            AssertEqual(3, host.LayoutInvalidations);
+
             // Clicking the collapsed row opens the list through the host's toggle entry point.
-            WidgetHit openHit = host.Widget.HitTest(10f, 10f, new SKRect(0f, 0f, 200f, 34f));
+            WidgetHit openHit = host.Widget.HitTest(10f, 10f, new SKRect(0f, 0f, 160f, 34f));
             AssertTrue(openHit.IsHit && openHit.Action == "open");
             host.Widget.OnLeftClick(openHit.Action, 10f, 10f);
             AssertEqual(NetworkSpeedInfo.WidgetId, host.ActiveDetailWidgetId);
@@ -624,6 +672,9 @@ internal static class Program
 
             plugin.Dispose();
             AssertTrue(host.RefreshCallback == null, "Dispose must stop the scheduled refresh");
+            host.SetSetting("widgetWidth", "180");
+            AssertEqual(3, host.LayoutInvalidations, "Dispose unsubscribes settings changes");
+            AssertClose(160d, config.WidgetWidth, 0.001d, "config is unchanged after Dispose");
         }
         finally
         {

@@ -36,8 +36,23 @@ internal sealed class WidgetConfig : IWidgetConfig
     }
 
     public static string CreateDefaultJson()
+        => CreateJson(DefaultWidgetWidth);
+
+    public static string CreateJson(float widgetWidth)
         => "{\n  \"" + WidthPropertyName + "\": "
-           + DefaultWidgetWidth.ToString("0", CultureInfo.InvariantCulture) + "\n}\n";
+           + NormalizeWidth(widgetWidth).ToString("0", CultureInfo.InvariantCulture) + "\n}\n";
+
+    /// <summary>Parses the registry / settings-hub scalar string ("160").</summary>
+    public static bool TryParseScalar(string? raw, out float widgetWidth)
+    {
+        widgetWidth = DefaultWidgetWidth;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        if (!float.TryParse(raw.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out float parsed))
+            return false;
+        if (!float.IsFinite(parsed)) return false;
+        widgetWidth = NormalizeWidth(parsed);
+        return true;
+    }
 
     /// <summary>Parses {"widgetWidth": number}. Comments and trailing commas are tolerated.</summary>
     public static bool TryParse(string? json, out float widgetWidth)
@@ -110,6 +125,28 @@ internal sealed class WidgetConfigStore : IWidgetConfig
     }
 
     /// <summary>
+    /// Applies a width coming from the injected settings page / registry. The JSON file is
+    /// rewritten immediately so both configuration surfaces stay in sync.
+    /// </summary>
+    public bool SetWidth(float requestedWidth)
+    {
+        float width = WidgetConfig.NormalizeWidth(requestedWidth);
+        if (Math.Abs(WidgetWidth - width) < 0.001f) return false;
+
+        Volatile.Write(ref _current, new WidgetConfig(width));
+        try
+        {
+            EnsureDirectory();
+            File.WriteAllText(_configPath, WidgetConfig.CreateJson(width));
+        }
+        catch
+        {
+            // The in-memory width still applies; the next manual file edit can repair persistence.
+        }
+        return true;
+    }
+
+    /// <summary>
     /// Called from the background refresh. Returns true only when the effective width changed.
     /// Invalid or temporarily locked files keep the last valid width.
     /// </summary>
@@ -152,8 +189,7 @@ internal sealed class WidgetConfigStore : IWidgetConfig
     {
         try
         {
-            string? directory = Path.GetDirectoryName(_configPath);
-            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+            EnsureDirectory();
             if (!File.Exists(_configPath))
                 File.WriteAllText(_configPath, WidgetConfig.CreateDefaultJson());
         }
@@ -161,5 +197,11 @@ internal sealed class WidgetConfigStore : IWidgetConfig
         {
             // A read-only environment still works with the default width.
         }
+    }
+
+    private void EnsureDirectory()
+    {
+        string? directory = Path.GetDirectoryName(_configPath);
+        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
     }
 }

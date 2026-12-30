@@ -12,12 +12,16 @@
 
 ![真实宿主展开效果](artifacts/host-expanded.png)
 
+插件设置中心（NpsSettingsHub）中的实时网速设置页（2026-12-30 实机截图）：
+
+![设置中心中的实时网速设置页](artifacts/settings-hub.png)
+
 | 项目 | 值 |
 |---|---|
 | 插件 Id | `com.nps.networkspeed` |
 | 组件 Id | `com.nps.networkspeed.widget` |
 | 显示名 | 实时网速 |
-| 版本 | 1.1.0 |
+| 版本 | 1.2.0 |
 | 宿主 | NotchPeninsula v2.3.6（插件 API 2.3.6） |
 | 目标框架 | `net10.0-windows10.0.19041.0` |
 | 发布文件 | `NetworkSpeedMonitor.dll`、`plugin.json` |
@@ -25,6 +29,7 @@
 ## 功能
 
 - **收起态**：灵动岛上显示 `▼ 下行速率  ▲ 上行速率`，末尾不显示 `⌄` 等箭头；总宽度固定（默认 160px），下行和上行各占一个固定文本列，数字或单位过长时直接裁剪隐藏；速度刷新不会改变灵动岛宽度。
+- **设置中心设置页**：通过 `host.RegisterSettingsPage(new NetworkSpeedSettingsPage())` 注入声明式 `ISettingsPage`；在「插件设置中心」（NpsSettingsHub）的左侧选择「实时网速设置」，即可通过数值步进 / 滑块调整收起态总宽度，修改即时生效。
 - **每秒自动刷新**：通过 `IPluginHost.ScheduleRefresh(1s)` 每秒采样一次；初始化时先记一次计数器基线，因此第一次定时回调就能得到真实速率，不会白等一秒。
 - **点击展开**：左键点击收起态胶囊，通过 `IPluginHost.ToggleDetailPage` 展开列表；右键由宿主按默认规则展开同一个详情页。
 - **适配器列表**：每项显示友好名称、硬件描述、`收` / `发` 实时速率，以及最近 30 次采样的双色迷你趋势图（绿 = 下行，蓝 = 上行）。
@@ -46,8 +51,10 @@
   }
   ```
 
-- 保存后最多约 1 秒自动生效，无需重启宿主；解析时容忍 JSON 注释和尾随逗号。数值越界会夹取到 96–400；非法 JSON / 非法值会保留上一次有效宽度；删除文件后下次刷新自动恢复默认 160。示例见 [config.example.json](config.example.json)。
-- NotchPeninsula v2.3.6 的插件设置子页当前没有可用入口（宿主源码中 `OpenPluginSettings` 未接线），因此宽度通过上述 JSON 文件配置，而不是在宿主设置窗口中调整。
+- **插件设置中心（NpsSettingsHub）**：左侧会出现「实时网速设置」（1 项，声明式设置页），右侧控件为 `收起态总宽度（px，固定显示、超出裁剪）`，最小值 96、最大值 400、步进 1、默认 160。点击 `-` / `+`、拖动滑块或直接输入数值后，设置中心写入宿主设置并触发 `SettingsChanged`；插件立即更新宽度并重写 `config.json`。
+- **两种配置方式双向同步**：启动时以 `config.json` 为准，并把宽度镜像到宿主设置（注册表 `HKCU\SOFTWARE\NotchPeninsula\Plugin.com.nps.networkspeed.widgetWidth`），设置中心因此显示实际使用值；运行中修改 `config.json` 后最多约 1 秒生效，同时把新值写回宿主设置，设置中心界面随之显示新值。
+- 直接编辑 `config.json` 时解析容忍 JSON 注释和尾随逗号；数值越界会夹取到 96–400；非法 JSON / 非法值会保留上一次有效宽度；删除文件后下次刷新自动恢复默认 160。示例见 [config.example.json](config.example.json)。
+- NotchPeninsula v2.3.6 自带设置页没有可用入口；设置页由「插件设置中心」插件读取宿主 `SettingsPages` 后渲染，本插件无需引用设置中心 DLL。
 
 ## 安装
 
@@ -62,7 +69,7 @@
          └─ plugin.json
    ```
 
-3. 也可以在 NotchPeninsula 的「我的插件」中导入 [NetworkSpeedMonitor-1.1.0.zip](dist/NetworkSpeedMonitor-1.1.0.zip)（或把 `.dll` / `.zip` 拖入插件窗口）。
+3. 也可以在 NotchPeninsula 的「我的插件」中导入 [NetworkSpeedMonitor-1.2.0.zip](dist/NetworkSpeedMonitor-1.2.0.zip)（或把 `.dll` / `.zip` 拖入插件窗口）。
 4. 确认「设置 → 显示设置 → 显示内容」里勾选了 **实时网速**。若刚手动拷入插件，重启一次宿主即可看到胶囊。
 
 > 发布包里只有插件自己的 DLL 与清单，不包含 `NotchPeninsula.dll` 和 `SkiaSharp.dll`——这两份程序集由宿主在运行时提供。
@@ -115,6 +122,7 @@ src/
   NetworkSpeedPlugin.cs           入口类：初始化、1 秒刷新调度、布局失效通知
   NetworkSpeedWidget.cs           收起态组件：固定宽度、双列裁剪（IAutoWidthWidget）
   WidgetConfig.cs                 宽度配置读取、校验、默认文件生成与热重载
+  NetworkSpeedSettingsPage.cs     注入插件设置中心的声明式设置页（ISettingsPage）
   NetworkSpeedDetailPage.cs       展开面板（IDetailPage）
   PanelLayout.cs                  面板尺寸 / 行 / 滚动几何（绘制与命中共用）
   ThemePalette.cs                 深浅主题配色
@@ -188,21 +196,24 @@ Tests: 13 passed, 0 failed
 - 1 秒 / 非整秒采样、计数器回绕、网卡增删、读取失败时保留上一份快照；
 - 面板高度 156 / 312 / 470 / 480、5 行可视区、滚轮上限、动画矩形中的反向坐标命中；
 - 宽度配置默认值 160、范围夹取、非法 JSON 保留旧值、删除后恢复默认、配置文件热重载，以及刷新不触发重测；
+- 设置页注入：`ISettingsPage.Title`、唯一 `NumberSetting`（键 `widgetWidth`、范围 96–400、步进 1、默认 160）、设置中心写入 → 注册表 / 控件值 → 插件 → `config.json` → 灵动岛宽度、`config.json` 编辑 → 注册表 → 设置中心的完整双向链路；
 - 固定宽度不随速度内容变化、每列 65px（默认）、极端速率绘制不越过胶囊槽位（像素级检查）；
 - 入口类发现、`ScheduleRefresh(1s)` 间隔、点击展开、`×` 关闭、实例缓存与 `Dispose` 停止刷新；
 - 深 / 浅两套主题下组件与面板的离屏绘制。
 
 ## 真实宿主验证（NotchPeninsula v2.3.6）
 
-插件已安装到本机 `D:\下载\plugins\NetworkSpeedMonitor`，v1.1.0 在 2026-12-30 17:36 重启宿主完成实际验证：
+插件已安装到本机 `D:\下载\plugins\NetworkSpeedMonitor`。v1.1.0 完成固定宽度与 `config.json` 热重载验证后，v1.2.0 在 2026-12-30 17:44 重启宿主并完成设置中心注入验证：
 
-- **加载成功**：宿主日志出现 `已加载 com.nps.networkspeed v1.1.0 (实时网速)` 与 `NetworkSpeedMonitor/NetworkSpeedMonitor.dll 加载耗时 125ms（2/4）`。
+- **加载成功**：宿主日志出现 `已加载 com.nps.networkspeed v1.2.0 (实时网速)` 与 `NetworkSpeedMonitor/NetworkSpeedMonitor.dll 加载耗时 141ms（2/4）`。
+- **设置页已注入**：真实打开「插件设置中心」后，顶部显示 `已加载 4 个插件 · 4 个已注入设置`，左侧列表出现 `实时网速设置 1`。选中后显示 `实时网速设置`、`v1.2.0 · 声明式设置页` 和控件 `收起态总宽度（px，固定显示、超出裁剪）`（`数值 · 96 ~ 400 · 步进 1`，当前 `160`）；截图见 [settings-hub.png](artifacts/settings-hub.png)。
+- **设置中心调宽闭环**：在设置中心点击 `+` 两次，界面值由 `160 → 161 → 162`，宿主日志记录 `[插件测宽] ... 提交 160 → 161`、`提交 161 → 162`，注册表与 `config.json` 同时变为 `162`；再点击 `-` 两次，日志记录 `提交 162 → 161`、`提交 161 → 160`，注册表与配置恢复 `160`。全程未重启宿主。
 - **固定宽度 & 去箭头**：日志显示 `[插件测宽] com.nps.networkspeed.widget 提交 0 → 160（本次测量 160）`、`[插件行] ... 放行 w=160 ...`；此后多次 1 秒刷新期间不再出现速度驱动的测宽记录。实机截图 [host-collapsed.png](artifacts/host-collapsed.png) 中可见 `▼ 速率 ▲ 速率`，末尾没有 `⌄`。
 - **配置热重载**：插件首次加载自动创建 `%LOCALAPPDATA%\NotchPeninsula\NetworkSpeedMonitor\config.json`（`widgetWidth: 160`）。将配置改为 `200` 后，日志记录 `提交 160 → 200（本次测量 200）`；恢复为 `160` 后 1 秒内记录 `提交 200 → 160（本次测量 160）`，全程无需重启宿主。
 - **左键展开**：真实点击胶囊后，日志记录 `[PluginHost] 已展开插件详情页: com.nps.networkspeed.widget`，窗口高度从 220 变为 436；实机截图 [host-expanded.png](artifacts/host-expanded.png) 显示 4 个当前可用适配器（验证时本机网络环境：`以太网 2`、`awdl0`、`nekodrop`、`vEthernet (Default Switch)`）及各自收 / 发速率、趋势图和总速率。展开状态下速率继续每秒变化（例如表头从 `1.7 KB/s / 3.2 KB/s` 变为 `18.1 KB/s / 4.1 KB/s`）。
 - **关闭按钮**：点击面板右上角 `×` 后，日志记录 `[PluginHost] 已收起插件详情页`，窗口高度从 436 恢复到 220，重新显示收起态胶囊。
 
-相关证据保存在 [host-runtime.log](artifacts/host-runtime.log)（宿主 `app.log` 摘录）、[host-expanded-full.png](artifacts/host-expanded-full.png) 与 [host-collapsed-full.png](artifacts/host-collapsed-full.png)（窗口原始截图）。真实宿主当前保持运行，面板已收起，胶囊持续以固定 160px 宽度显示实时速率。
+相关证据保存在 [host-runtime.log](artifacts/host-runtime.log)（宿主 `app.log` 摘录）、[host-expanded-full.png](artifacts/host-expanded-full.png) 与 [host-collapsed-full.png](artifacts/host-collapsed-full.png)（窗口原始截图）。真实宿主当前保持运行，设置窗口已关闭，面板已收起，胶囊持续以固定 160px 宽度显示实时速率。
 
 说明：本机网络环境会随 WLAN / TAP / 虚拟网卡启停变化（初次验证为 3 个可用适配器，v1.1.0 验证时为 4 个）；超过 5 个网卡的滚动布局与鼠标悬停高亮仍由单元测试和离屏预览覆盖，本机当前没有足够的可用网卡在宿主中现场滚动验证。
 
